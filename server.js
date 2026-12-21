@@ -604,7 +604,10 @@ app.get('/api/updates', (_request, response) => {
 });
 
 app.get('/api/stays', (_request, response) => {
-  response.json({ villas: store.villas });
+  response.json({
+    villas: store.villas,
+    rates: Object.fromEntries(store.villas.map((villa) => [villa.name, villa.nightlyRatePhp])),
+  });
 });
 
 app.get('/api/availability', (request, response) => {

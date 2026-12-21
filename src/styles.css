@@ -430,11 +430,42 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .admin-reservation .text-button { padding: 8px; font-size: 10px; }
 .empty-admin { padding: 15px; border-radius: 12px; background: #f6f4ed; }
 .empty-stays { grid-column: 1 / -1; margin: 0; padding: 28px; border: 1px dashed #c9d4c8; border-radius: 16px; color: #64766a; background: rgba(255,255,255,.55); font-size: 13px; text-align: center; }
+.admin-dashboard-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; align-items: start; }
+.admin-booking-section { min-width: 0; padding: 25px; border: 1px solid #ece7da; border-radius: 17px; background: #fffefa; }
+.admin-booking-section h2 { margin: 6px 0 0; font: 26px var(--serif); }
+.admin-booking-section .admin-page-notice { margin: 16px 0; }
+.admin-management-section { min-width: 0; margin: 0; align-self: stretch; }
+.admin-management-section:last-child { grid-column: auto; }
+.admin-villa-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.admin-booking-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 17px 0 6px; }
+.admin-filter-button { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 12px; border: 1px solid #e3e3d8; border-radius: 999px; color: #53665b; background: #fffefa; font-size: 10px; }
+.admin-filter-button.active { border-color: #527b6b; color: #fff; background: #315f53; }
+.admin-filter-button span { min-width: 17px; padding: 2px 5px; border-radius: 999px; color: inherit; background: rgba(127, 142, 128, .15); font-size: 9px; text-align: center; }
+.admin-filter-button.active span { background: rgba(255,255,255,.2); }
+.admin-booking-list { max-height: 440px; overflow-y: auto; overscroll-behavior: contain; padding-right: 8px; scrollbar-gutter: stable; }
+.admin-reservation-list, .admin-update-list { max-height: 230px; overflow-y: auto; overscroll-behavior: contain; padding-right: 6px; scrollbar-gutter: stable; }
+.admin-villa-list { max-height: 560px; overflow-y: auto; overscroll-behavior: contain; padding: 2px 8px 2px 0; scrollbar-gutter: stable; }
+.admin-calendar-toolbar { display: flex; flex-direction: column; gap: 7px; margin-bottom: 12px; color: #53665b; font-size: 10px; font-weight: 600; }
+.admin-calendar-toolbar select { width: 100%; min-height: 42px; padding: 0 12px; border: 1px solid #dce1d8; border-radius: 11px; color: var(--ink); background: #fffefa; font: 12px 'DM Sans', sans-serif; }
+.admin-availability-calendar { margin: 0 0 20px; padding: 16px; }
+.admin-availability-calendar .calendar-day { display: flex; align-items: center; justify-content: center; border-radius: 8px; font: 10px 'DM Sans', sans-serif; }
+.admin-availability-calendar .calendar-day.day-available { color: #355d4d; background: #e6f0e5; }
+.admin-availability-calendar .calendar-day.day-rejected { color: #874d3b; background: #f4e3d9; }
+.admin-availability-calendar .calendar-day.filtered-out { opacity: .3; }
+.legend-dot.rejected { background: #c9826b; }
 
 @media (max-width: 680px) {
   .stay-card:hover { transform: none; }
-  .admin-management-section { padding: 18px; }
+  .admin-main { width: calc(100% - 24px); }
+  .admin-dashboard-page { gap: 16px; padding: 14px; }
+  .admin-management-section { padding: 16px; }
   .admin-villa-form, .admin-villa-list { grid-template-columns: 1fr; }
+  .admin-villa-form { padding: 14px; }
+  .admin-date-fields { grid-template-columns: 1fr; }
+  .admin-booking-list { max-height: 360px; }
+  .admin-villa-list { max-height: 460px; }
+  .admin-booking-section { padding: 16px; }
+  .admin-management-section:last-child { grid-column: auto; }
   .admin-villa-form-actions { grid-column: auto; }
   .admin-section-heading { align-items: start; }
 }

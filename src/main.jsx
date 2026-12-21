@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import AdminPage from './Admin.jsx';
+import { defaultVillas, villasFromResponse } from './stays.js';
 import './styles.css';
 
 const originalUpdates = [
@@ -25,12 +26,6 @@ const originalUpdates = [
     date: 'November 04, 2026',
     image: 'https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?auto=format&fit=crop&w=900&q=85',
   },
-];
-
-const defaultStays = [
-  { id: 'garden-hideaway', name: 'Garden Hideaway', detail: 'A tucked-away garden suite for two', nightlyRatePhp: 2000, image: 'https://images.unsplash.com/photo-1611892440504-42a792e24d32?auto=format&fit=crop&w=1000&q=85', tag: 'A little more private' },
-  { id: 'ocean-house', name: 'Ocean House', detail: 'Wake up to the water, right outside', nightlyRatePhp: 5000, image: 'https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?auto=format&fit=crop&w=1000&q=85', tag: 'Our most-loved stay' },
-  { id: 'palm-residence', name: 'The Palm Residence', detail: 'Room for everyone, with room to spare', nightlyRatePhp: 10000, image: 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1000&q=85', tag: 'A little extra room' },
 ];
 
 const formatPhp = (amount) => new Intl.NumberFormat('en-PH', {
@@ -121,8 +116,8 @@ function Calendar({ month, reservations, booking, onMonthChange, onDateSelect })
 
 function App() {
   const [updates, setUpdates] = useState(originalUpdates);
-  const [stays, setStays] = useState(defaultStays);
-  const [booking, setBooking] = useState({ checkin: '', checkout: '', guests: '2', stay: defaultStays[0].name, name: '', email: '', phone: '' });
+  const [stays, setStays] = useState(defaultVillas);
+  const [booking, setBooking] = useState({ checkin: '', checkout: '', guests: '2', stay: defaultVillas[0].name, name: '', email: '', phone: '' });
   const [modal, setModal] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmation, setConfirmation] = useState(null);
@@ -138,13 +133,17 @@ function App() {
 
   useEffect(() => {
     apiRequest('/api/updates').then(setUpdates).catch((error) => setNotice(error.message));
-    apiRequest('/api/stays').then(({ villas }) => {
+    apiRequest('/api/stays').then((result) => {
+      const villas = villasFromResponse(result);
       setStays(villas);
       setBooking((current) => ({
         ...current,
         stay: villas.some((villa) => villa.name === current.stay) ? current.stay : villas[0]?.name || '',
       }));
-    }).catch((error) => setNotice(error.message));
+    }).catch((error) => {
+      setStays(defaultVillas);
+      setNotice(error.message);
+    });
     apiRequest('/api/customer/session').then((result) => {
       if (result.authenticated) {
         setCustomer(result.customer);
