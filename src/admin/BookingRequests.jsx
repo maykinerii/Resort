@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { apiRequest } from '../api.js';
 import { checkinTime, checkoutTime, formatBookingDate } from '../bookingTimes.js';
+import AdminAvailabilityCalendar from './AdminAvailabilityCalendar.jsx';
 
 const formatPhp = (amount) => new Intl.NumberFormat('en-PH', {
   style: 'currency',
@@ -10,6 +11,7 @@ const formatPhp = (amount) => new Intl.NumberFormat('en-PH', {
 
 export default function BookingRequests({
   bookings,
+  reservations,
   villas,
   busy,
   bookingFilter,
@@ -20,7 +22,10 @@ export default function BookingRequests({
 }) {
   const [editingBookingId, setEditingBookingId] = useState('');
   const [editForm, setEditForm] = useState({ stay: '', checkin: '', checkout: '' });
-  const today = new Date().toISOString().slice(0, 10);
+  const [editCalendarMonth, setEditCalendarMonth] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
   const filteredBookings = bookings.filter((item) => {
     if (bookingFilter === 'all') return true;
     if (bookingFilter === 'booked') return item.status === 'approved';
@@ -30,6 +35,14 @@ export default function BookingRequests({
   function startEditing(item) {
     setEditingBookingId(item.id);
     setEditForm({ stay: item.stay, checkin: item.checkin, checkout: item.checkout });
+    const [year, month] = item.checkin.split('-').map(Number);
+    setEditCalendarMonth(new Date(year, month - 1, 1));
+  }
+
+  function selectEditDate(date, selection) {
+    setEditForm((current) => selection === 'checkin'
+      ? { ...current, checkin: date, checkout: '' }
+      : { ...current, checkout: date });
   }
 
   async function saveBookingChanges(event, item) {
@@ -102,20 +115,32 @@ export default function BookingRequests({
           ><img src={`/api/admin/payment-proofs/${encodeURIComponent(item.paymentProofId)}`} alt={`Payment proof screenshot from ${item.name}`} />View payment proof</a>}
         </div>
         {editingBookingId === item.id && <form className="admin-booking-edit-form" onSubmit={(event) => saveBookingChanges(event, item)}>
-          <label>Villa<select required value={editForm.stay} onChange={(event) => setEditForm({ ...editForm, stay: event.target.value })}>
+          <label>Villa<select required value={editForm.stay} onChange={(event) => setEditForm({
+            ...editForm,
+            stay: event.target.value,
+            checkin: '',
+            checkout: '',
+          })}>
             {villas.map((villa) => <option key={villa.id} value={villa.name}>{villa.name}</option>)}
           </select></label>
-          <div className="admin-date-fields">
-            <label>Check-in date<input required type="date" min={today} value={editForm.checkin} onChange={(event) => setEditForm({
-              ...editForm,
-              checkin: event.target.value,
-              checkout: editForm.checkout && editForm.checkout <= event.target.value ? '' : editForm.checkout,
-            })} /></label>
-            <label>Check-out date<input required type="date" min={editForm.checkin || today} value={editForm.checkout} onChange={(event) => setEditForm({ ...editForm, checkout: event.target.value })} /></label>
+          <div className="admin-booking-availability">
+            <strong>Availability for {editForm.stay}</strong>
+            <p className="calendar-hint">The booking you’re editing is excluded; its current dates will be released if you save the change.</p>
+            <AdminAvailabilityCalendar
+              villa={editForm.stay}
+              bookings={bookings}
+              reservations={reservations}
+              month={editCalendarMonth}
+              statusFilter="all"
+              onMonthChange={setEditCalendarMonth}
+              excludedBookingId={item.id}
+              selectedDates={editForm}
+              onDateSelect={selectEditDate}
+            />
           </div>
           <p>Check-in is {checkinTime}; check-out is by {checkoutTime}. Date changes are sent to the guest using configured notifications.</p>
           <div className="admin-actions">
-            <button className="button button-dark" type="submit" disabled={busy || !villas.length}>Save changes</button>
+            <button className="button button-dark" type="submit" disabled={busy || !villas.length || !editForm.checkin || !editForm.checkout}>Save changes</button>
             <button className="button button-outline" type="button" disabled={busy} onClick={() => setEditingBookingId('')}>Cancel edit</button>
           </div>
         </form>}

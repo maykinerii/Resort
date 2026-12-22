@@ -26,7 +26,6 @@ export default function BookingDialog({
   notice,
   submitBooking,
   openAccount,
-  logoutCustomer,
   onGuestAuthenticated,
   onAdminAuthenticated,
   updateCustomerProfile,
@@ -34,9 +33,13 @@ export default function BookingDialog({
   accountValues,
 }) {
   const [editingProfile, setEditingProfile] = useState(false);
+  const [accountSection, setAccountSection] = useState('info');
 
   useEffect(() => {
-    if (modal !== 'account') setEditingProfile(false);
+    if (modal !== 'account') {
+      setEditingProfile(false);
+      setAccountSection('info');
+    }
   }, [modal]);
 
   if (!modal) return null;
@@ -86,17 +89,25 @@ export default function BookingDialog({
       {modal === 'account' && <>
         {customer ? <>
           <span className="eyebrow">YOUR SOLARA ACCOUNT</span><h2 id="modal-title">Your account.</h2>
-          <div className="account-profile-heading">
-            <div><strong>{customer.name} (Guest)</strong><span>Guest account details</span></div>
-            {!editingProfile && <button className="text-button" type="button" onClick={() => setEditingProfile(true)}>Edit information</button>}
+          <div className="account-section-switch" role="group" aria-label="Guest account sections">
+            <button type="button" aria-pressed={accountSection === 'info'} className={accountSection === 'info' ? 'active' : ''} onClick={() => setAccountSection('info')}>Account info</button>
+            <button type="button" aria-pressed={accountSection === 'history'} className={accountSection === 'history' ? 'active' : ''} onClick={() => setAccountSection('history')}>Booking history</button>
           </div>
-          {editingProfile
-            ? <GuestProfileForm customer={customer} busy={profileBusy} onSave={updateCustomerProfile} onCancel={() => setEditingProfile(false)} />
-            : <p className="account-welcome">{customer.email}<br />{customer.phone}</p>}
-          <h3 className="account-bookings-title">Your booking requests</h3>
-          <p className="demo-caption">For changes to your dates or villa, please contact the resort. Guest accounts cannot edit bookings.</p>
-          {customerBookings.length ? customerBookings.map((item) => <div className="account-booking-row" key={item.id}><strong>{item.stay}</strong><span>Check-in: {formatBookingDate(item.checkin)} at {checkinTime}</span><span>Check-out: {formatBookingDate(item.checkout)} by {checkoutTime} · {item.status}</span>{Number.isFinite(item.estimatedTotalPhp) && <span>{formatPhp(item.estimatedTotalPhp)} estimated</span>}</div>) : <p className="demo-caption">Your requests will show here once you book a stay.</p>}
-          <button className="button button-outline modal-action" type="button" disabled={profileBusy} onClick={logoutCustomer}>Sign out and continue as guest</button>
+          {accountSection === 'info'
+            ? <section aria-label="Account information">
+              <div className="account-profile-heading">
+                <div><strong>{customer.name} (Guest)</strong><span>Guest account details</span></div>
+                {!editingProfile && <button className="text-button" type="button" onClick={() => setEditingProfile(true)}>Edit information</button>}
+              </div>
+              {editingProfile
+                ? <GuestProfileForm customer={customer} busy={profileBusy} onSave={updateCustomerProfile} onCancel={() => setEditingProfile(false)} />
+                : <p className="account-welcome">{customer.email}<br />{customer.phone}</p>}
+            </section>
+            : <section aria-label="Booking history">
+              <h3 className="account-bookings-title">Your booking requests</h3>
+              <p className="demo-caption">For changes to your dates or villa, please contact the resort. Guest accounts cannot edit bookings.</p>
+              {customerBookings.length ? customerBookings.map((item) => <div className="account-booking-row" key={item.id}><strong>{item.stay}</strong><span>Check-in: {formatBookingDate(item.checkin)} at {checkinTime}</span><span>Check-out: {formatBookingDate(item.checkout)} by {checkoutTime} · {item.status}</span>{Number.isFinite(item.estimatedTotalPhp) && <span>{formatPhp(item.estimatedTotalPhp)} estimated</span>}</div>) : <p className="demo-caption">Your requests will show here once you book a stay.</p>}
+            </section>}
         </> : <AuthPanel
           initialRole="guest"
           initialValues={accountValues}

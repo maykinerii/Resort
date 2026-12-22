@@ -1,7 +1,18 @@
 import React from 'react';
-import { checkinTime, checkoutTime } from '../bookingTimes.js';
+import { checkinTime, checkoutTime, formatBookingDate } from '../bookingTimes.js';
 
-export default function AdminAvailabilityCalendar({ villa, bookings, reservations, month, statusFilter, onMonthChange }) {
+export default function AdminAvailabilityCalendar({
+  villa,
+  bookings,
+  reservations,
+  month,
+  statusFilter,
+  onMonthChange,
+  excludedBookingId,
+  selectedDates,
+  onDateSelect,
+  selectionType = 'booking',
+}) {
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
   const firstDay = new Date(year, monthIndex, 1);
@@ -10,9 +21,10 @@ export default function AdminAvailabilityCalendar({ villa, bookings, reservation
   const label = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric' }).format(month);
   const cells = [...Array(offset).fill(null), ...Array.from({ length: daysInMonth }, (_, index) => index + 1)];
   const villaBookings = bookings.filter((item) =>
-    item.stay === villa && !['rejected', 'cancelled'].includes(item.status));
+    item.stay === villa && item.id !== excludedBookingId && !['rejected', 'cancelled'].includes(item.status));
   const rejectedBookings = bookings.filter((item) => item.stay === villa && item.status === 'rejected');
   const villaReservations = reservations.filter((item) => item.stay === villa);
+  const today = new Date().toISOString().slice(0, 10);
 
   function getStatus(day) {
     const date = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
@@ -22,6 +34,23 @@ export default function AdminAvailabilityCalendar({ villa, bookings, reservation
     if (activeBooking) return 'pending';
     if (rejectedBookings.some((item) => date >= item.checkin && date < item.checkout)) return 'rejected';
     return 'available';
+  }
+
+  function canSelectDate(date, status) {
+    if (!onDateSelect || date < today) return false;
+    const startsNewRange = !selectedDates?.checkin || selectedDates.checkout || date <= selectedDates.checkin;
+    if (startsNewRange) return status === 'available' || status === 'rejected';
+    if (status === 'reserved') return false;
+
+    const nights = (Date.parse(`${date}T00:00:00Z`) - Date.parse(`${selectedDates.checkin}T00:00:00Z`)) / 86400000;
+    if (nights < 1 || nights > 30) return false;
+    return ![...villaBookings, ...villaReservations].some((item) =>
+      selectedDates.checkin < item.checkout && item.checkin < date);
+  }
+
+  function selectDate(date) {
+    const startsNewRange = !selectedDates?.checkin || selectedDates.checkout || date <= selectedDates.checkin;
+    onDateSelect(date, startsNewRange ? 'checkin' : 'checkout');
   }
 
   return <div className="availability-calendar admin-availability-calendar">
@@ -39,11 +68,18 @@ export default function AdminAvailabilityCalendar({ villa, bookings, reservation
         const status = getStatus(day);
         const date = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
         const isBookingCheckoutDate = villaBookings.some((item) => item.checkout === date);
+        const isSelected = date === selectedDates?.checkin || date === selectedDates?.checkout;
+        const isInSelectedRange = selectedDates?.checkin && selectedDates?.checkout &&
+          date > selectedDates.checkin && date < selectedDates.checkout;
         const description = `${status === 'pending' ? 'pending request' : status === 'reserved' ? 'admin reserved' : status}${isBookingCheckoutDate
           ? `; check-out by ${checkoutTime}, possible new check-in from ${checkinTime} if otherwise available`
           : ''}`;
         const dimmed = statusFilter !== 'all' && status !== statusFilter;
-        return <span className={`calendar-day day-${status}${isBookingCheckoutDate ? ' checkout-boundary' : ''}${dimmed ? ' filtered-out' : ''}`} key={date} aria-label={`${date}: ${description}`} title={`${date}: ${description}`}>{day}</span>;
+        const className = `calendar-day day-${status}${isBookingCheckoutDate ? ' checkout-boundary' : ''}${isSelected ? ' selected' : ''}${isInSelectedRange ? ' selected-range' : ''}${dimmed ? ' filtered-out' : ''}`;
+        const ariaLabel = `${date}: ${description}${isSelected ? ' (selected)' : ''}${isInSelectedRange ? ' (in selected range)' : ''}`;
+        return onDateSelect
+          ? <button className={className} key={date} type="button" disabled={!canSelectDate(date, status)} aria-label={ariaLabel} title={ariaLabel} onClick={() => selectDate(date)}>{day}</button>
+          : <span className={className} key={date} aria-label={ariaLabel} title={ariaLabel}>{day}</span>;
       })}
     </div>
     <div className="calendar-legend" aria-label="Availability legend">
@@ -54,6 +90,18 @@ export default function AdminAvailabilityCalendar({ villa, bookings, reservation
       <span><i className="legend-dot rejected" /> Rejected request</span>
       <span><i className="legend-dot checkout-boundary" /> Check-out date</span>
     </div>
-    <p className="calendar-hint">Colored booking dates are overnight stays. Check-out is by {checkoutTime}; the check-out date can be available for a new check-in from {checkinTime}.</p>
+    <p className="calendar-hint">{onDateSelect
+      ? selectionType === 'booking'
+        ? selectedDates?.checkin && !selectedDates.checkout
+          ? `Check-in ${formatBookingDate(selectedDates.checkin)} selected. Choose an available checkout date.`
+          : selectedDates?.checkin && selectedDates.checkout
+            ? `Selected: ${formatBookingDate(selectedDates.checkin)} at ${checkinTime} to ${formatBookingDate(selectedDates.checkout)} by ${checkoutTime}. Select another available date to start over.`
+            : `Choose an available check-in date, then an available checkout date. Check-in is ${checkinTime}; check-out is by ${checkoutTime}.`
+        : selectedDates?.checkin && !selectedDates.checkout
+          ? `Start date ${formatBookingDate(selectedDates.checkin)} selected. Choose an available end date.`
+          : selectedDates?.checkin && selectedDates.checkout
+            ? `Selected: ${formatBookingDate(selectedDates.checkin)} to ${formatBookingDate(selectedDates.checkout)}. Select another available date to start over.`
+            : 'Choose an available start date, then an available end date. Dates through the day before the end date will be blocked.'
+      : `Colored booking dates are overnight stays. Check-out is by ${checkoutTime}; the check-out date can be available for a new check-in from ${checkinTime}.`}</p>
   </div>;
 }

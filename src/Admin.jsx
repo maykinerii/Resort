@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { apiRequest } from './api.js';
-import AdminAvailabilityCalendar from './admin/AdminAvailabilityCalendar.jsx';
 import AdminOverview from './admin/AdminOverview.jsx';
 import BookingRequests from './admin/BookingRequests.jsx';
 import DateManagementForm from './admin/DateManagementForm.jsx';
@@ -16,10 +15,6 @@ export default function AdminPage() {
   const [bookings, setBookings] = useState([]);
   const [reservations, setReservations] = useState([]);
   const [bookingFilter, setBookingFilter] = useState('pending');
-  const [calendarMonth, setCalendarMonth] = useState(() => {
-    const today = new Date();
-    return new Date(today.getFullYear(), today.getMonth(), 1);
-  });
   const [calendarStay, setCalendarStay] = useState('');
   const [calendarFilter, setCalendarFilter] = useState('all');
   const [updates, setUpdates] = useState([]);
@@ -156,6 +151,7 @@ export default function AdminPage() {
   return <div className="admin-page">
     <header className="admin-site-header">
       <a className="brand" href="/admin" aria-label="Island dashboard"><span className="brand-mark">S</span><span>SOLARA <i>COVE</i></span></a>
+      {isAdmin && <button className="button button-outline admin-signout" type="button" onClick={logout}>Sign out</button>}
     </header>
     <main className="admin-main">
       <div className="admin-page-intro">
@@ -173,11 +169,11 @@ export default function AdminPage() {
       </section> : <section className="admin-dashboard-page">
         <div className="admin-page-toolbar">
           <div><span className="eyebrow">MANAGEMENT</span><h2>Island dashboard</h2></div>
-          <button className="button button-outline" type="button" onClick={logout}>Sign out</button>
         </div>
         <AdminOverview bookings={bookings} villas={villas} />
         <BookingRequests
           bookings={bookings}
+          reservations={reservations}
           villas={villas}
           busy={busy}
           bookingFilter={bookingFilter}
@@ -190,33 +186,19 @@ export default function AdminPage() {
 
         <section className="admin-management-section">
           <h2>Manage dates</h2>
-          <p>Block unavailable dates or add a direct booking. Both actions share the same stay and date controls.</p>
+          <p>Use the shared calendar to block unavailable dates or create a direct booking. Select the villa first, then choose the start and end dates.</p>
           <DateManagementForm
             villas={villas}
+            bookings={bookings}
+            reservations={reservations}
             busy={busy}
             initialStay={calendarStay}
             onStayChange={setCalendarStay}
+            calendarFilter={calendarFilter}
+            onCalendarFilterChange={setCalendarFilter}
             onCreateBooking={createManualBooking}
             onReserveDates={reserveDates}
           />
-          <div className="admin-calendar-toolbar">
-            <label htmlFor="admin-calendar-villa">Availability for</label>
-            <select id="admin-calendar-villa" value={calendarStay} disabled={!villas.length} onChange={(event) => setCalendarStay(event.target.value)}>
-              {villas.map((villa) => <option key={villa.id} value={villa.name}>{villa.name}</option>)}
-            </select>
-            <label htmlFor="admin-calendar-filter">Highlight dates</label>
-            <select id="admin-calendar-filter" value={calendarFilter} onChange={(event) => setCalendarFilter(event.target.value)}>
-              <option value="all">All dates</option>
-              <option value="available">Available</option>
-              <option value="pending">Pending requests</option>
-              <option value="booked">Booked</option>
-              <option value="reserved">Admin reserved</option>
-              <option value="rejected">Rejected requests</option>
-            </select>
-          </div>
-          {calendarStay
-            ? <AdminAvailabilityCalendar villa={calendarStay} bookings={bookings} reservations={reservations} month={calendarMonth} statusFilter={calendarFilter} onMonthChange={setCalendarMonth} />
-            : <p className="empty-admin">Add a villa to view its availability calendar.</p>}
           <div className="admin-reservation-list">
             {reservations.map((item) => <div className="admin-reservation" key={item.id}>
               <span>{item.stay}: {item.checkin} to {item.checkout}{item.note && ` · ${item.note}`}</span>

@@ -294,7 +294,7 @@ function App() {
       setCustomer(null);
       setCustomerSessionState('ready');
       setNotice('You have signed out. You can continue as a guest.');
-      setModal(returnToBooking ? 'booking' : '');
+      setModal('');
     } catch (error) {
       setNotice(error.message);
     }
@@ -324,7 +324,10 @@ function App() {
           <a href="#experience" onClick={() => setMenuOpen(false)}>Island life</a>
           <a href="#journal" onClick={() => setMenuOpen(false)}>Journal</a>
           <div className="header-account-group">
-            {customer && <button className="header-session-status guest-account account-identity" type="button" title={`Open ${customer.name}'s guest account`} onClick={() => { setMenuOpen(false); openAccount(); }}>{customer.name} (Guest)</button>}
+            {customer && <>
+              <button className="header-session-status guest-account account-identity" type="button" title={`Open ${customer.name}'s guest account`} onClick={() => { setMenuOpen(false); openAccount(); }}>{customer.name} (Guest)</button>
+              <button className="header-account header-signout" type="button" onClick={() => { setMenuOpen(false); logoutCustomer(); }}>Sign out</button>
+            </>}
             {adminAuthenticated && <a className="header-session-status admin-account account-identity" href="/admin" target="_blank" rel="noopener noreferrer" title="Open the admin dashboard" onClick={() => setMenuOpen(false)}>Resort Admin (Admin)</a>}
             {!customer && !adminAuthenticated && <button className="header-account" type="button" onClick={() => { setMenuOpen(false); openAccount(); }}>Sign in</button>}
           </div>
@@ -463,7 +466,6 @@ function App() {
         notice={notice}
         submitBooking={submitBooking}
         openAccount={openAccount}
-        logoutCustomer={logoutCustomer}
         onGuestAuthenticated={handleGuestAuthenticated}
         onAdminAuthenticated={handleAdminAuthenticated}
         updateCustomerProfile={updateCustomerProfile}
