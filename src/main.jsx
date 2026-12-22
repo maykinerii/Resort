@@ -7,6 +7,7 @@ import ContentDialog from './components/ContentDialog.jsx';
 import Icon from './components/Icon.jsx';
 import ImageWithFallback from './components/ImageWithFallback.jsx';
 import { apiRequest } from './api.js';
+import { checkinTime, checkoutTime } from './bookingTimes.js';
 import { defaultVillas, villasFromResponse } from './stays.js';
 import './styles.css';
 
@@ -71,6 +72,10 @@ function App() {
   const [returnToBooking, setReturnToBooking] = useState(false);
   const [calendarMonth, setCalendarMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [availability, setAvailability] = useState([]);
+  const [paymentMethods, setPaymentMethods] = useState([]);
+  const [paymentDetails, setPaymentDetails] = useState({ paymentMethodId: '', paymentReference: '', paymentCompleted: false });
+  const [paymentProofFile, setPaymentProofFileState] = useState(null);
+  const [paymentProofId, setPaymentProofId] = useState('');
   const [busy, setBusy] = useState(false);
   const [profileBusy, setProfileBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -109,6 +114,13 @@ function App() {
       }
     };
     apiRequest('/api/updates').then(setUpdates).catch((error) => setNotice(error.message));
+    apiRequest('/api/payment-methods').then((methods) => {
+      setPaymentMethods(methods);
+      setPaymentDetails((current) => ({
+        ...current,
+        paymentMethodId: current.paymentMethodId || methods[0]?.id || '',
+      }));
+    }).catch((error) => setNotice(error.message));
     apiRequest('/api/stays').then((result) => {
       const villas = villasFromResponse(result);
       setStays(villas);
@@ -209,11 +221,25 @@ function App() {
     setBusy(true);
     setNotice('');
     try {
+      if (!paymentProofFile) throw new Error('Upload a screenshot of your payment receipt before submitting.');
+      let proofId = paymentProofId;
+      if (!proofId) {
+        const upload = await apiRequest('/api/payment-proofs', {
+          method: 'POST',
+          body: paymentProofFile,
+          headers: { 'Content-Type': 'application/octet-stream' },
+        });
+        proofId = upload.proofId;
+        setPaymentProofId(proofId);
+      }
       const result = await apiRequest('/api/bookings', {
         method: 'POST',
-        body: JSON.stringify({ ...booking, guests: Number(booking.guests) }),
+        body: JSON.stringify({ ...booking, ...paymentDetails, paymentProofId: proofId, guests: Number(booking.guests) }),
       });
       setConfirmation(result);
+      setPaymentDetails((current) => ({ ...current, paymentReference: '', paymentCompleted: false }));
+      setPaymentProofFileState(null);
+      setPaymentProofId('');
       setModal('confirmed');
       setAvailability((current) => [...current, { checkin: booking.checkin, checkout: booking.checkout, status: 'pending' }]);
     } catch (error) {
@@ -221,6 +247,11 @@ function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function setPaymentProofFile(file) {
+    setPaymentProofFileState(file);
+    setPaymentProofId('');
   }
 
   function openAccount(fromBooking = false) {
@@ -331,8 +362,8 @@ function App() {
           <BookingCalendar month={calendarMonth} reservations={availability} booking={booking} onMonthChange={setCalendarMonth} onDateSelect={selectCalendarDate} />
           <form className="booking-form" onSubmit={openBooking}>
             <label className="booking-field stay-field"><span>YOUR STAY</span><select aria-label="Choose your stay" disabled={!stays.length} value={booking.stay} onChange={(event) => setBooking({ ...booking, stay: event.target.value, checkin: '', checkout: '' })}>{stays.map((stay) => <option key={stay.id} value={stay.name}>{stay.name}</option>)}</select></label>
-            <label className="booking-field"><span><Icon name="calendar" size={16} /> CHECK IN</span><input aria-label="Check-in date" required type="date" min={new Date().toISOString().slice(0, 10)} value={booking.checkin} onChange={(event) => setBooking({ ...booking, checkin: event.target.value })} /></label>
-            <label className="booking-field"><span><Icon name="calendar" size={16} /> CHECK OUT</span><input aria-label="Check-out date" required type="date" min={booking.checkin || new Date().toISOString().slice(0, 10)} value={booking.checkout} onChange={(event) => setBooking({ ...booking, checkout: event.target.value })} /></label>
+            <label className="booking-field"><span><Icon name="calendar" size={16} /> CHECK IN · {checkinTime}</span><input aria-label={`Check-in date, ${checkinTime}`} required type="date" min={new Date().toISOString().slice(0, 10)} value={booking.checkin} onChange={(event) => setBooking({ ...booking, checkin: event.target.value })} /></label>
+            <label className="booking-field"><span><Icon name="calendar" size={16} /> CHECK OUT · {checkoutTime}</span><input aria-label={`Check-out date, ${checkoutTime}`} required type="date" min={booking.checkin || new Date().toISOString().slice(0, 10)} value={booking.checkout} onChange={(event) => setBooking({ ...booking, checkout: event.target.value })} /></label>
             <label className="booking-field guests-field"><span><Icon name="person" size={16} /> GUESTS</span><select aria-label="Number of guests" value={booking.guests} onChange={(event) => setBooking({ ...booking, guests: event.target.value })}><option value="1">1 guest</option><option value="2">2 guests</option><option value="3">3 guests</option><option value="4">4 guests</option><option value="5">5 guests</option><option value="6">6 guests</option></select></label>
             <button className="button button-dark booking-submit" type="submit" disabled={!selectedStay}>Request to book <Icon name="arrow" size={16} /></button>
             {notice && !modal && <p className="inline-notice" role="status">{notice}</p>}
@@ -396,7 +427,7 @@ function App() {
               <button className="journal-image-trigger" type="button" aria-label={`Read ${update.title}`} onClick={() => showContent('update', update)}>
                 <ImageWithFallback src={update.image} alt="" />
               </button>
-              <span className="eyebrow">{update.category}</span>
+              {update.category && <span className="eyebrow">{update.category}</span>}
               <h3><button className="journal-title-button" type="button" onClick={() => showContent('update', update)}>{update.title}</button></h3>
               <time>{update.date}</time>
             </article>)}
@@ -422,6 +453,11 @@ function App() {
         selectedRate={selectedRate}
         customer={customer}
         customerBookings={customerBookings}
+        paymentMethods={paymentMethods}
+        paymentDetails={paymentDetails}
+        setPaymentDetails={setPaymentDetails}
+        paymentProofFile={paymentProofFile}
+        setPaymentProofFile={setPaymentProofFile}
         confirmation={confirmation}
         busy={busy}
         notice={notice}

@@ -15,6 +15,7 @@ const app = express();
 const port = Number(process.env.PORT || 3001);
 const dataFile = path.resolve(__dirname, process.env.DATA_FILE || './data/solara.json');
 const uploadsDirectory = path.join(__dirname, 'uploads');
+const paymentProofDirectory = path.join(path.dirname(dataFile), 'payment-proofs');
 const mysqlSettings = {
   host: process.env.MYSQL_HOST,
   port: Number(process.env.MYSQL_PORT || 3306),
@@ -84,6 +85,8 @@ const revokedSessions = new Map();
 const adminCookieName = 'solara_admin';
 const customerCookieName = 'solara_customer';
 const cookieLifetime = 12 * 60 * 60 * 1000;
+const checkinTime = '1:00 PM';
+const checkoutTime = '11:00 AM';
 const initialUpdates = [
   {
     id: '1',
@@ -113,13 +116,17 @@ const initialUpdates = [
 
 function readStore() {
   if (!existsSync(dataFile)) {
-    return { updates: initialUpdates, bookings: [], reservations: [], customers: [], villas: structuredClone(defaultVillas) };
+    return { updates: initialUpdates, bookings: [], reservations: [], customers: [], villas: structuredClone(defaultVillas), paymentMethods: [] };
   }
   const parsed = JSON.parse(readFileSync(dataFile, 'utf8'));
   if (!parsed || !Array.isArray(parsed.updates) || !Array.isArray(parsed.bookings) || !Array.isArray(parsed.reservations)) {
     throw new Error(`Invalid data store format: ${dataFile}`);
   }
   if (!Array.isArray(parsed.customers)) parsed.customers = [];
+  if (!Array.isArray(parsed.paymentMethods)) parsed.paymentMethods = [];
+  for (const update of parsed.updates) {
+    if (!Array.isArray(update.images)) update.images = update.image ? [update.image] : [];
+  }
   if (!Array.isArray(parsed.villas)) {
     parsed.villas = defaultVillas.map((villa) => ({
       ...villa,
@@ -164,7 +171,8 @@ function overlaps(firstStart, firstEnd, secondStart, secondEnd) {
 
 function hasConflict(targetStore, stay, checkin, checkout, ignoredId) {
   const activeBookings = targetStore.bookings.filter((booking) =>
-    booking.id !== ignoredId && booking.stay === stay && booking.status !== 'rejected');
+    booking.id !== ignoredId && booking.stay === stay &&
+    !['rejected', 'cancelled'].includes(booking.status));
   const adminReservations = targetStore.reservations.filter((reservation) =>
     reservation.id !== ignoredId && reservation.stay === stay);
   return [...activeBookings, ...adminReservations].some((item) =>
@@ -190,6 +198,7 @@ async function persistSnapshotToDatabase(snapshot, existingConnection = null) {
     await connection.query('DELETE FROM reservations');
     await connection.query('DELETE FROM website_updates');
     await connection.query('DELETE FROM customers');
+    await connection.query('DELETE FROM payment_methods');
     await connection.query('DELETE FROM villa_prices');
     await connection.query('DELETE FROM villas');
 
@@ -206,9 +215,10 @@ async function persistSnapshotToDatabase(snapshot, existingConnection = null) {
     }
     for (const [position, update] of snapshot.updates.entries()) {
       await connection.execute(
-        `INSERT INTO website_updates (id, category, title, details, published_date, image, position)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [update.id, update.category, update.title, update.details || '', update.date, update.image, position],
+        `INSERT INTO website_updates (id, category, title, details, published_date, image, images_json, position)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [update.id, update.category || '', update.title, update.details || '', update.date, update.image,
+          JSON.stringify(update.images || (update.image ? [update.image] : [])), position],
       );
     }
     for (const [position, villa] of snapshot.villas.entries()) {
@@ -220,6 +230,13 @@ async function persistSnapshotToDatabase(snapshot, existingConnection = null) {
       await connection.execute(
         'INSERT INTO villa_prices (stay, nightly_rate_php) VALUES (?, ?)',
         [villa.name, villa.nightlyRatePhp],
+      );
+    }
+    for (const [position, paymentMethod] of snapshot.paymentMethods.entries()) {
+      await connection.execute(
+        `INSERT INTO payment_methods (id, name, account_name, account_number, qr_image, position)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [paymentMethod.id, paymentMethod.name, paymentMethod.accountName, paymentMethod.accountNumber, paymentMethod.qrImage, position],
       );
     }
     for (const reservation of snapshot.reservations) {
@@ -239,12 +256,15 @@ async function persistSnapshotToDatabase(snapshot, existingConnection = null) {
       await connection.execute(
         `INSERT INTO bookings
           (id, reference, customer_id, name, email, phone, stay, checkin, checkout, guests,
-           nightly_rate_php, estimated_total_php, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           nightly_rate_php, estimated_total_php, payment_method, payment_reference, payment_proof_id,
+           status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           booking.id, booking.reference, booking.customerId || null, booking.name, booking.email, booking.phone,
           booking.stay, booking.checkin, booking.checkout, booking.guests,
-          nightlyRatePhp, estimatedTotalPhp, booking.status, mysqlDateTime(booking.createdAt),
+          nightlyRatePhp, estimatedTotalPhp, booking.paymentMethod || null, booking.paymentReference || null,
+          booking.paymentProofId || null,
+          booking.status, mysqlDateTime(booking.createdAt),
           booking.updatedAt ? mysqlDateTime(booking.updatedAt) : null,
         ],
       );
@@ -262,10 +282,15 @@ async function loadStoreFromDatabase(connection) {
   const [customers] = await connection.query('SELECT id, name, email, phone, password_salt, password_hash, created_at FROM customers');
   const [bookings] = await connection.query('SELECT * FROM bookings ORDER BY created_at DESC');
   const [reservations] = await connection.query('SELECT id, stay, checkin, checkout, note, status FROM reservations');
-  const [updates] = await connection.query('SELECT id, category, title, details, published_date, image FROM website_updates ORDER BY position');
+  const [updates] = await connection.query(
+    'SELECT id, category, title, details, published_date, image, images_json FROM website_updates ORDER BY position',
+  );
   const [prices] = await connection.query('SELECT stay, nightly_rate_php FROM villa_prices');
   const [villas] = await connection.query(
     'SELECT id, name, detail, nightly_rate_php, image, tag FROM villas ORDER BY position',
+  );
+  const [paymentMethods] = await connection.query(
+    'SELECT id, name, account_name, account_number, qr_image FROM payment_methods ORDER BY position',
   );
   const legacyRates = Object.fromEntries(prices.map((price) => [price.stay, Number(price.nightly_rate_php)]));
   return {
@@ -291,6 +316,9 @@ async function loadStoreFromDatabase(connection) {
       guests: Number(booking.guests),
       nightlyRatePhp: Number(booking.nightly_rate_php),
       estimatedTotalPhp: Number(booking.estimated_total_php),
+      paymentMethod: booking.payment_method || '',
+      paymentReference: booking.payment_reference || '',
+      paymentProofId: booking.payment_proof_id || '',
       status: booking.status,
       createdAt: isoDateTime(booking.created_at),
       ...(booking.updated_at ? { updatedAt: isoDateTime(booking.updated_at) } : {}),
@@ -310,6 +338,7 @@ async function loadStoreFromDatabase(connection) {
       details: update.details || '',
       date: update.published_date,
       image: update.image,
+      images: update.images_json ? JSON.parse(update.images_json) : (update.image ? [update.image] : []),
     })),
     villas: villas.length
       ? villas.map((villa) => ({
@@ -324,6 +353,13 @@ async function loadStoreFromDatabase(connection) {
         ...villa,
         nightlyRatePhp: legacyRates[villa.name] || villa.nightlyRatePhp,
       })),
+    paymentMethods: paymentMethods.map((method) => ({
+      id: method.id,
+      name: method.name,
+      accountName: method.account_name,
+      accountNumber: method.account_number,
+      qrImage: method.qr_image,
+    })),
   };
 }
 
@@ -349,6 +385,32 @@ async function initializeDatabase() {
       ) ENGINE=InnoDB`,
     );
     await connection.query(
+      `CREATE TABLE IF NOT EXISTS payment_methods (
+        id VARCHAR(24) PRIMARY KEY,
+        name VARCHAR(80) NOT NULL,
+        account_name VARCHAR(120) NOT NULL,
+        account_number VARCHAR(80) NOT NULL,
+        qr_image VARCHAR(1000) NOT NULL,
+        position INT UNSIGNED NOT NULL DEFAULT 0
+      ) ENGINE=InnoDB`,
+    );
+    const [paymentMethodColumn] = await connection.query("SHOW COLUMNS FROM bookings LIKE 'payment_method'");
+    if (paymentMethodColumn.length === 0) {
+      await connection.query('ALTER TABLE bookings ADD COLUMN payment_method VARCHAR(100) NULL AFTER estimated_total_php');
+    }
+    const [paymentReferenceColumn] = await connection.query("SHOW COLUMNS FROM bookings LIKE 'payment_reference'");
+    if (paymentReferenceColumn.length === 0) {
+      await connection.query('ALTER TABLE bookings ADD COLUMN payment_reference VARCHAR(100) NULL AFTER payment_method');
+    }
+    const [paymentProofColumn] = await connection.query("SHOW COLUMNS FROM bookings LIKE 'payment_proof_id'");
+    if (paymentProofColumn.length === 0) {
+      await connection.query('ALTER TABLE bookings ADD COLUMN payment_proof_id VARCHAR(40) NULL AFTER payment_reference');
+    }
+    const [bookingStatusColumn] = await connection.query("SHOW COLUMNS FROM bookings LIKE 'status'");
+    if (bookingStatusColumn.length > 0 && !String(bookingStatusColumn[0].Type).includes('cancelled')) {
+      await connection.query("ALTER TABLE bookings MODIFY status ENUM('pending', 'approved', 'rejected', 'cancelled') NOT NULL");
+    }
+    await connection.query(
       `CREATE TABLE IF NOT EXISTS app_migrations (
         migration_key VARCHAR(100) PRIMARY KEY,
         applied_at DATETIME(3) NOT NULL
@@ -359,6 +421,10 @@ async function initializeDatabase() {
       await connection.query(
         "ALTER TABLE website_updates ADD COLUMN details VARCHAR(2000) NOT NULL DEFAULT '' AFTER title",
       );
+    }
+    const [updateImagesColumn] = await connection.query("SHOW COLUMNS FROM website_updates LIKE 'images_json'");
+    if (updateImagesColumn.length === 0) {
+      await connection.query('ALTER TABLE website_updates ADD COLUMN images_json TEXT NULL AFTER image');
     }
     const [migrations] = await connection.execute(
       'SELECT migration_key FROM app_migrations WHERE migration_key = ?',
@@ -530,6 +596,28 @@ function cleanUpdate(update) {
     details: update.details || '',
     date: update.date,
     image: update.image,
+    images: update.images || (update.image ? [update.image] : []),
+  };
+}
+
+function validUpdateInput(body) {
+  const { title, category = '', details = '', images, image } = body ?? {};
+  const photoList = Array.isArray(images) ? images : (typeof image === 'string' && image ? [image] : []);
+  const validPhoto = (value) => typeof value === 'string' && value.length <= 1000 &&
+    (/^https?:\/\//i.test(value) || /^\/uploads\/[a-f0-9]{32}\.(?:jpg|png|webp)$/.test(value));
+  if (typeof title !== 'string' || !title.trim() || title.length > 140 ||
+      typeof category !== 'string' || category.trim().length > 80 ||
+      typeof details !== 'string' || details.length > 2000 ||
+      photoList.length < 1 || photoList.length > 10 || !photoList.every(validPhoto)) return null;
+  const normalizedImages = photoList.map((photo) => photo.trim());
+  const thumbnail = typeof image === 'string' ? image.trim() : normalizedImages[0];
+  if (!normalizedImages.includes(thumbnail)) return null;
+  return {
+    title: title.trim(),
+    category: category.trim(),
+    details: details.trim(),
+    images: normalizedImages,
+    image: thumbnail,
   };
 }
 
@@ -552,6 +640,23 @@ function validVillaInput(body, existingImage = '') {
   };
 }
 
+function validPaymentMethodInput(body, existingQrImage = '') {
+  const { name, accountName, accountNumber, qrImage } = body ?? {};
+  if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 80 ||
+      typeof accountName !== 'string' || accountName.trim().length < 2 || accountName.trim().length > 120 ||
+      typeof accountNumber !== 'string' || accountNumber.trim().length < 3 || accountNumber.trim().length > 80 ||
+      typeof qrImage !== 'string' || qrImage.length > 1000) return null;
+  const normalizedQrImage = qrImage.trim();
+  if (!/^\/uploads\/[a-f0-9]{32}\.(?:jpg|png|webp)$/.test(normalizedQrImage) &&
+      normalizedQrImage !== existingQrImage) return null;
+  return {
+    name: name.trim(),
+    accountName: accountName.trim(),
+    accountNumber: accountNumber.trim(),
+    qrImage: normalizedQrImage,
+  };
+}
+
 function villaImageExtension(image) {
   if (image.length >= 3 && image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff) return 'jpg';
   if (image.length >= 8 && image.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'png';
@@ -562,13 +667,18 @@ function villaImageExtension(image) {
 
 function validBooking(body) {
   const { stay, checkin, checkout, guests, name, email, phone } = body;
-  return store.villas.some((villa) => villa.name === stay) && validDate(checkin) && validDate(checkout) &&
-    dateNights(checkin, checkout) >= 1 && dateNights(checkin, checkout) <= 30 &&
+  return validBookingDates({ stay, checkin, checkout }) &&
     checkin >= new Date().toISOString().slice(0, 10) &&
     Number.isInteger(guests) && guests >= 1 && guests <= 6 &&
     typeof name === 'string' && name.trim().length >= 2 && name.trim().length <= 100 &&
     typeof email === 'string' && email.trim().length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) &&
     typeof phone === 'string' && /^[+\d][\d\s().-]{6,23}$/.test(phone);
+}
+
+function validBookingDates({ stay, checkin, checkout }) {
+  return store.villas.some((villa) => villa.name === stay) && validDate(checkin) && validDate(checkout) &&
+    dateNights(checkin, checkout) >= 1 && dateNights(checkin, checkout) <= 30 &&
+    checkin >= new Date().toISOString().slice(0, 10);
 }
 
 function makeBookingRecord(details, { customerId = null, status = 'pending' } = {}) {
@@ -587,6 +697,9 @@ function makeBookingRecord(details, { customerId = null, status = 'pending' } = 
     guests: details.guests,
     nightlyRatePhp: villa.nightlyRatePhp,
     estimatedTotalPhp: dateNights(details.checkin, details.checkout) * villa.nightlyRatePhp,
+    paymentMethod: details.paymentMethod || '',
+    paymentReference: details.paymentReference || '',
+    paymentProofId: details.paymentProofId || '',
     status,
     createdAt,
     updatedAt: status === 'approved' ? createdAt : null,
@@ -595,14 +708,27 @@ function makeBookingRecord(details, { customerId = null, status = 'pending' } = 
 
 async function notifyGuest(booking, outcome) {
   const approved = outcome === 'approved';
-  const subject = approved ? 'Your Solara Cove, Palawan stay is confirmed' : 'An update about your Solara Cove request';
+  const cancelled = outcome === 'cancelled';
+  const modified = outcome === 'modified';
+  const subject = approved
+    ? 'Your Solara Cove, Palawan stay is confirmed'
+    : cancelled
+      ? 'Your Solara Cove booking was cancelled'
+      : modified
+        ? 'Your Solara Cove booking details changed'
+        : 'An update about your Solara Cove request';
   const estimatedTotalPhp = Number.isFinite(booking.estimatedTotalPhp)
     ? booking.estimatedTotalPhp
     : (store.villas.find((villa) => villa.name === booking.stay)?.nightlyRatePhp || 0) *
       dateNights(booking.checkin, booking.checkout);
+  const stayDetails = `${booking.stay}, check-in ${booking.checkin} at ${checkinTime}, check-out ${booking.checkout} by ${checkoutTime}`;
   const message = approved
-    ? `Mabuhay, ${booking.name}! Your stay at Solara Cove in Palawan has been approved. ${booking.stay}, ${booking.checkin} to ${booking.checkout}. Estimated total: PHP ${estimatedTotalPhp.toLocaleString('en-PH')}. No online payment was taken. Reference: ${booking.reference}.`
-    : `Hello ${booking.name}, we're unable to approve your Solara Cove stay request for ${booking.checkin} to ${booking.checkout}. Please contact us if you would like to discuss other dates.`;
+    ? `Mabuhay, ${booking.name}! Your stay at Solara Cove in Palawan has been approved. ${stayDetails}. Estimated total: PHP ${estimatedTotalPhp.toLocaleString('en-PH')}.${booking.paymentMethod ? ' The resort verified your payment transfer.' : ''} Reference: ${booking.reference}.`
+    : cancelled
+      ? `Hello ${booking.name}, your Solara Cove booking has been cancelled. ${stayDetails}. The dates are available again. Please contact the resort about any payment or refund questions. Reference: ${booking.reference}.`
+      : modified
+        ? `Hello ${booking.name}, your Solara Cove booking was updated by the resort. New stay details: ${stayDetails}. Estimated total: PHP ${estimatedTotalPhp.toLocaleString('en-PH')}. Contact the resort if you have questions. Reference: ${booking.reference}.`
+        : `Hello ${booking.name}, we're unable to approve your Solara Cove stay request for ${booking.checkin} at ${checkinTime} to ${booking.checkout} by ${checkoutTime}. Please contact us about your payment transfer and other available dates.`;
   const results = { email: 'not_configured', sms: 'not_configured' };
   const notifications = [];
 
@@ -648,6 +774,64 @@ app.get('/api/stays', (_request, response) => {
   });
 });
 
+app.get('/api/payment-methods', (_request, response) => {
+  response.json(store.paymentMethods);
+});
+
+app.get('/api/admin/payment-methods', requireAdmin, (_request, response) => {
+  response.json(store.paymentMethods);
+});
+
+app.post('/api/admin/payment-methods/qr-image', requireAdmin, express.raw({ type: 'application/octet-stream', limit: '5mb' }), (request, response) => {
+  if (!Buffer.isBuffer(request.body) || request.body.length === 0) {
+    return response.status(400).json({ error: 'Choose a QR code image to upload.' });
+  }
+  const extension = villaImageExtension(request.body);
+  if (!extension) return response.status(415).json({ error: 'Upload a valid JPG, PNG, or WebP QR code image.' });
+  mkdirSync(uploadsDirectory, { recursive: true });
+  const filename = `${randomBytes(16).toString('hex')}.${extension}`;
+  writeFileSync(path.join(uploadsDirectory, filename), request.body, { flag: 'wx', mode: 0o644 });
+  response.status(201).json({ image: `/uploads/${filename}` });
+});
+
+app.post('/api/admin/payment-methods', requireAdmin, async (request, response) => {
+  const methodInput = validPaymentMethodInput(request.body);
+  if (!methodInput) return response.status(400).json({ error: 'Enter valid payment details and upload a QR code image.' });
+  const paymentMethod = { id: randomBytes(12).toString('hex'), ...methodInput };
+  await transactStore((nextStore) => {
+    nextStore.paymentMethods.push(paymentMethod);
+    return { paymentMethod };
+  });
+  response.status(201).json({ paymentMethod });
+});
+
+app.put('/api/admin/payment-methods/:id', requireAdmin, async (request, response) => {
+  const existingMethod = store.paymentMethods.find((item) => item.id === request.params.id);
+  const methodInput = validPaymentMethodInput(request.body, existingMethod?.qrImage);
+  if (!methodInput) return response.status(400).json({ error: 'Enter valid payment details and upload a QR code image.' });
+  const result = await transactStore((nextStore) => {
+    const index = nextStore.paymentMethods.findIndex((item) => item.id === request.params.id);
+    if (index < 0) return { persist: false, error: 'Payment method not found.' };
+    const paymentMethod = { id: request.params.id, ...methodInput };
+    nextStore.paymentMethods[index] = paymentMethod;
+    return { paymentMethod };
+  });
+  if (result.error) return response.status(404).json({ error: result.error });
+  response.json({ paymentMethod: result.paymentMethod });
+});
+
+app.delete('/api/admin/payment-methods/:id', requireAdmin, async (request, response) => {
+  const result = await transactStore((nextStore) => {
+    const previousLength = nextStore.paymentMethods.length;
+    nextStore.paymentMethods = nextStore.paymentMethods.filter((item) => item.id !== request.params.id);
+    return previousLength === nextStore.paymentMethods.length
+      ? { persist: false, error: 'Payment method not found.' }
+      : { removed: true };
+  });
+  if (result.error) return response.status(404).json({ error: result.error });
+  response.json({ removed: true });
+});
+
 app.post('/api/admin/villas/image', requireAdmin, express.raw({ type: 'application/octet-stream', limit: '5mb' }), (request, response) => {
   if (!Buffer.isBuffer(request.body) || request.body.length === 0) {
     return response.status(400).json({ error: 'Choose a villa photo to upload.' });
@@ -666,13 +850,26 @@ app.get('/api/availability', (request, response) => {
     return response.status(400).json({ error: 'Please choose a valid stay and calendar month.' });
   }
   const reservations = [
-    ...store.bookings.filter((booking) => booking.stay === stay && booking.status !== 'rejected'),
+    ...store.bookings.filter((booking) =>
+      booking.stay === stay && !['rejected', 'cancelled'].includes(booking.status)),
     ...store.reservations.filter((reservation) => reservation.stay === stay),
   ].filter((item) => item.checkin.slice(0, 7) <= month && item.checkout.slice(0, 7) >= month)
     .map(({ checkin, checkout, status }) => ({
       checkin, checkout, status: status === 'approved' ? 'booked' : status || 'pending',
     }));
   response.json({ reservations });
+});
+
+app.post('/api/payment-proofs', express.raw({ type: 'application/octet-stream', limit: '5mb' }), (request, response) => {
+  if (!Buffer.isBuffer(request.body) || request.body.length === 0) {
+    return response.status(400).json({ error: 'Choose a payment proof screenshot to upload.' });
+  }
+  const extension = villaImageExtension(request.body);
+  if (!extension) return response.status(415).json({ error: 'Upload a valid JPG, PNG, or WebP payment screenshot.' });
+  mkdirSync(paymentProofDirectory, { recursive: true, mode: 0o700 });
+  const proofId = `${randomBytes(16).toString('hex')}.${extension}`;
+  writeFileSync(path.join(paymentProofDirectory, proofId), request.body, { flag: 'wx', mode: 0o600 });
+  response.status(201).json({ proofId });
 });
 
 app.post('/api/bookings', async (request, response) => {
@@ -686,8 +883,33 @@ app.post('/api/bookings', async (request, response) => {
     phone: customer.phone,
   } : body;
   if (!validBooking(bookingDetails)) return response.status(400).json({ error: 'Please provide valid contact and stay details.' });
+  if (store.paymentMethods.length === 0) {
+    return response.status(503).json({ error: 'Online booking is unavailable until the resort configures a payment method.' });
+  }
+  const paymentMethod = store.paymentMethods.find((item) => item.id === body.paymentMethodId);
+  if (!paymentMethod || body.paymentCompleted !== true ||
+      typeof body.paymentReference !== 'string' || body.paymentReference.trim().length < 3 ||
+      body.paymentReference.trim().length > 100) {
+    return response.status(400).json({ error: 'Complete payment and enter its transaction reference before submitting your booking.' });
+  }
+  if (typeof body.paymentProofId !== 'string' ||
+      !/^[a-f0-9]{32}\.(?:jpg|png|webp)$/.test(body.paymentProofId) ||
+      !existsSync(path.join(paymentProofDirectory, body.paymentProofId))) {
+    return response.status(400).json({ error: 'Upload a payment proof screenshot before submitting your booking.' });
+  }
+  bookingDetails.paymentMethod = paymentMethod.name;
+  bookingDetails.paymentReference = body.paymentReference.trim();
+  bookingDetails.paymentProofId = body.paymentProofId;
   const booking = makeBookingRecord(bookingDetails, { customerId: customer?.id || null });
   const result = await transactStore((nextStore) => {
+    const activePaymentMethod = nextStore.paymentMethods.find((item) => item.id === body.paymentMethodId);
+    if (nextStore.paymentMethods.length === 0 || !activePaymentMethod) {
+      return { persist: false, error: 'The selected payment method is no longer available. Refresh and choose from the current options.' };
+    }
+    if (nextStore.bookings.some((item) => item.paymentProofId === body.paymentProofId)) {
+      return { persist: false, error: 'This payment proof was already submitted with another booking.' };
+    }
+    booking.paymentMethod = activePaymentMethod.name;
     if (hasConflict(nextStore, booking.stay, booking.checkin, booking.checkout)) {
       return { persist: false, error: 'Those dates are no longer available. Please choose another date range.' };
     }
@@ -831,6 +1053,16 @@ app.get('/api/admin/bookings', requireAdmin, (_request, response) => {
   });
 });
 
+app.get('/api/admin/payment-proofs/:proofId', requireAdmin, (request, response) => {
+  if (!/^[a-f0-9]{32}\.(?:jpg|png|webp)$/.test(request.params.proofId)) {
+    return response.status(400).json({ error: 'Invalid payment proof.' });
+  }
+  const proofPath = path.join(paymentProofDirectory, request.params.proofId);
+  if (!existsSync(proofPath)) return response.status(404).json({ error: 'Payment proof not found.' });
+  response.set('Cache-Control', 'private, no-store');
+  response.sendFile(proofPath);
+});
+
 app.post('/api/admin/bookings/manual', requireAdmin, async (request, response) => {
   const details = request.body ?? {};
   if (!validBooking(details)) {
@@ -854,13 +1086,50 @@ app.post('/api/admin/bookings/manual', requireAdmin, async (request, response) =
 });
 
 app.patch('/api/admin/bookings/:id', requireAdmin, async (request, response) => {
-  const status = request.body?.status;
+  const { status, stay, checkin, checkout } = request.body ?? {};
+  if (status === undefined) {
+    if (!validBookingDates({ stay, checkin, checkout })) {
+      return response.status(400).json({ error: 'Choose a valid villa and date range of 1 to 30 nights.' });
+    }
+    const result = await transactStore((nextStore) => {
+      const index = nextStore.bookings.findIndex((item) => item.id === request.params.id);
+      if (index < 0) return { persist: false, error: { status: 404, message: 'Booking not found.' } };
+      const booking = nextStore.bookings[index];
+      if (!['pending', 'approved'].includes(booking.status)) {
+        return { persist: false, error: { status: 400, message: 'Only active bookings can be changed.' } };
+      }
+      const villa = nextStore.villas.find((item) => item.name === stay);
+      if (!villa) {
+        return { persist: false, error: { status: 400, message: 'The selected villa is no longer available.' } };
+      }
+      if (hasConflict(nextStore, stay, checkin, checkout, booking.id)) {
+        return { persist: false, error: { status: 409, message: 'Those dates overlap another booking or admin reservation.' } };
+      }
+      const updatedBooking = {
+        ...booking,
+        stay,
+        checkin,
+        checkout,
+        nightlyRatePhp: villa.nightlyRatePhp,
+        estimatedTotalPhp: villa.nightlyRatePhp * dateNights(checkin, checkout),
+        updatedAt: new Date().toISOString(),
+      };
+      nextStore.bookings[index] = updatedBooking;
+      return { booking: updatedBooking };
+    });
+    if (result.error) return response.status(result.error.status).json({ error: result.error.message });
+    const notifications = await notifyGuest(result.booking, 'modified');
+    return response.json({ booking: result.booking, notifications });
+  }
+
   const result = await transactStore((nextStore) => {
     const index = nextStore.bookings.findIndex((item) => item.id === request.params.id);
     if (index < 0) return { persist: false, error: { status: 404, message: 'Booking not found.' } };
     const booking = nextStore.bookings[index];
-    if (booking.status !== 'pending' || !['approved', 'rejected'].includes(status)) {
-      return { persist: false, error: { status: 400, message: 'Only pending bookings can be approved or rejected.' } };
+    const canReview = booking.status === 'pending' && ['approved', 'rejected'].includes(status);
+    const canCancel = ['pending', 'approved'].includes(booking.status) && status === 'cancelled';
+    if (!canReview && !canCancel) {
+      return { persist: false, error: { status: 400, message: 'Only pending bookings can be approved or rejected, and only active bookings can be cancelled.' } };
     }
     if (status === 'approved' && hasConflict(nextStore, booking.stay, booking.checkin, booking.checkout, booking.id)) {
       return { persist: false, error: { status: 409, message: 'These dates now conflict with another reservation. Resolve the calendar conflict before approving.' } };
@@ -905,22 +1174,25 @@ app.delete('/api/admin/reservations/:id', requireAdmin, async (request, response
   response.json({ removed: true });
 });
 
-app.post('/api/admin/updates', requireAdmin, async (request, response) => {
-  const { title, category, details = '', image = '' } = request.body ?? {};
-  if (typeof title !== 'string' || !title.trim() || title.length > 140 ||
-      typeof category !== 'string' || !category.trim() || category.length > 80 ||
-      typeof details !== 'string' || details.length > 2000 ||
-      typeof image !== 'string' || image.length > 1000 ||
-      (image && !/^https?:\/\//i.test(image))) {
-    return response.status(400).json({ error: 'Please provide a title, category, update details of up to 2,000 characters, and a valid image URL.' });
+app.post('/api/admin/updates/images', requireAdmin, express.raw({ type: 'application/octet-stream', limit: '5mb' }), (request, response) => {
+  if (!Buffer.isBuffer(request.body) || request.body.length === 0) {
+    return response.status(400).json({ error: 'Choose an update photo to upload.' });
   }
+  const extension = villaImageExtension(request.body);
+  if (!extension) return response.status(415).json({ error: 'Upload a valid JPG, PNG, or WebP update photo.' });
+  mkdirSync(uploadsDirectory, { recursive: true });
+  const filename = `${randomBytes(16).toString('hex')}.${extension}`;
+  writeFileSync(path.join(uploadsDirectory, filename), request.body, { flag: 'wx', mode: 0o644 });
+  response.status(201).json({ image: `/uploads/${filename}` });
+});
+
+app.post('/api/admin/updates', requireAdmin, async (request, response) => {
+  const updateInput = validUpdateInput(request.body);
+  if (!updateInput) return response.status(400).json({ error: 'Enter a title, up to 10 valid update photos, and optional category/details.' });
   const update = {
     id: randomBytes(12).toString('hex'),
-    title: title.trim(),
-    category: category.trim(),
-    details: details.trim(),
+    ...updateInput,
     date: new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric' }).format(new Date()),
-    image: image.trim() || 'https://images.unsplash.com/photo-1519046904884-53103b34b206?auto=format&fit=crop&w=900&q=85',
   };
   await transactStore((nextStore) => {
     nextStore.updates.unshift(update);
@@ -930,22 +1202,14 @@ app.post('/api/admin/updates', requireAdmin, async (request, response) => {
 });
 
 app.put('/api/admin/updates/:id', requireAdmin, async (request, response) => {
-  const { title, category, details = '', image } = request.body ?? {};
-  if (typeof title !== 'string' || !title.trim() || title.length > 140 ||
-      typeof category !== 'string' || !category.trim() || category.length > 80 ||
-      typeof details !== 'string' || details.length > 2000 ||
-      typeof image !== 'string' || image.length > 1000 || !/^https?:\/\//i.test(image)) {
-    return response.status(400).json({ error: 'Please provide a title, category, update details of up to 2,000 characters, and a valid image URL.' });
-  }
+  const updateInput = validUpdateInput(request.body);
+  if (!updateInput) return response.status(400).json({ error: 'Enter a title, up to 10 valid update photos, and optional category/details.' });
   const result = await transactStore((nextStore) => {
     const index = nextStore.updates.findIndex((item) => item.id === request.params.id);
     if (index < 0) return { persist: false, error: 'Update not found.' };
     const update = {
       ...nextStore.updates[index],
-      title: title.trim(),
-      category: category.trim(),
-      details: details.trim(),
-      image: image.trim(),
+      ...updateInput,
       date: new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric' }).format(new Date()),
     };
     nextStore.updates[index] = update;
@@ -1021,6 +1285,10 @@ app.delete('/api/admin/villas/:id', requireAdmin, async (request, response) => {
   response.json({ removed: true });
 });
 
+app.use('/api', (_request, response) => {
+  response.status(404).json({ error: 'API route not found.' });
+});
+
 app.use('/uploads', express.static(uploadsDirectory, { maxAge: '1d', immutable: true }));
 app.use(express.static(path.join(__dirname, 'dist')));
 app.get(/.*/, (_request, response) => response.sendFile(path.join(__dirname, 'dist', 'index.html')));
@@ -1030,7 +1298,7 @@ app.use((error, _request, response, next) => {
   if (response.headersSent) return next(error);
   response.status(error.status === 413 ? 413 : 500).json({
     error: error.status === 413
-      ? 'The villa photo must be 5 MB or smaller.'
+      ? 'The uploaded image must be 5 MB or smaller.'
       : 'The server could not complete that request. Please try again.',
   });
 });
