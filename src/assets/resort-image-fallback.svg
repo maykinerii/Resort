@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#d8e6d9"/>
+      <stop offset="1" stop-color="#f2e8d2"/>
+    </linearGradient>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#7eaaa0"/>
+      <stop offset="1" stop-color="#315f59"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="800" fill="url(#sky)"/>
+  <circle cx="910" cy="210" r="82" fill="#e6c58e" opacity=".8"/>
+  <path d="M0 450 210 310l160 105 205-190 240 235 135-122 250 155v307H0Z" fill="#82917a"/>
+  <path d="M0 510c210-42 335 43 530 8s362-47 670 8v274H0Z" fill="url(#sea)"/>
+  <path d="M0 594c210-34 365 30 560 3s386-36 640 2" fill="none" stroke="#d7e5d7" stroke-width="8" opacity=".55"/>
+  <text x="600" y="730" fill="#fffdf8" font-family="Georgia,serif" font-size="31" letter-spacing="8" text-anchor="middle">SOLARA COVE</text>
+</svg>

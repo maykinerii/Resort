@@ -14,6 +14,7 @@ if (existsSync(envFile)) process.loadEnvFile(envFile);
 const app = express();
 const port = Number(process.env.PORT || 3001);
 const dataFile = path.resolve(__dirname, process.env.DATA_FILE || './data/solara.json');
+const uploadsDirectory = path.join(__dirname, 'uploads');
 const mysqlSettings = {
   host: process.env.MYSQL_HOST,
   port: Number(process.env.MYSQL_PORT || 3306),
@@ -88,6 +89,7 @@ const initialUpdates = [
     id: '1',
     category: 'A little island news',
     title: 'The island is at its loveliest right now',
+    details: 'The sea is calm, the days are warm, and the cove is ready for a slower kind of escape.',
     date: 'December 12, 2026',
     image: 'https://images.unsplash.com/photo-1510414842594-a61c69b5ae57?auto=format&fit=crop&w=900&q=85',
   },
@@ -95,6 +97,7 @@ const initialUpdates = [
     id: '2',
     category: 'From our kitchen',
     title: 'A merienda by the shore',
+    details: 'Join us for a relaxed afternoon of local snacks and something refreshing, served just steps from the water.',
     date: 'November 28, 2026',
     image: 'https://images.unsplash.com/photo-1414235077428-338989a2e8c0?auto=format&fit=crop&w=900&q=85',
   },
@@ -102,6 +105,7 @@ const initialUpdates = [
     id: '3',
     category: 'Good to know',
     title: 'A slower morning, the island way',
+    details: 'Leave room in the morning for a long breakfast, a quiet swim, and whatever the island brings next.',
     date: 'November 04, 2026',
     image: 'https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?auto=format&fit=crop&w=900&q=85',
   },
@@ -202,9 +206,9 @@ async function persistSnapshotToDatabase(snapshot, existingConnection = null) {
     }
     for (const [position, update] of snapshot.updates.entries()) {
       await connection.execute(
-        `INSERT INTO website_updates (id, category, title, published_date, image, position)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [update.id, update.category, update.title, update.date, update.image, position],
+        `INSERT INTO website_updates (id, category, title, details, published_date, image, position)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [update.id, update.category, update.title, update.details || '', update.date, update.image, position],
       );
     }
     for (const [position, villa] of snapshot.villas.entries()) {
@@ -258,7 +262,7 @@ async function loadStoreFromDatabase(connection) {
   const [customers] = await connection.query('SELECT id, name, email, phone, password_salt, password_hash, created_at FROM customers');
   const [bookings] = await connection.query('SELECT * FROM bookings ORDER BY created_at DESC');
   const [reservations] = await connection.query('SELECT id, stay, checkin, checkout, note, status FROM reservations');
-  const [updates] = await connection.query('SELECT id, category, title, published_date, image FROM website_updates ORDER BY position');
+  const [updates] = await connection.query('SELECT id, category, title, details, published_date, image FROM website_updates ORDER BY position');
   const [prices] = await connection.query('SELECT stay, nightly_rate_php FROM villa_prices');
   const [villas] = await connection.query(
     'SELECT id, name, detail, nightly_rate_php, image, tag FROM villas ORDER BY position',
@@ -303,6 +307,7 @@ async function loadStoreFromDatabase(connection) {
       id: update.id,
       category: update.category,
       title: update.title,
+      details: update.details || '',
       date: update.published_date,
       image: update.image,
     })),
@@ -349,6 +354,12 @@ async function initializeDatabase() {
         applied_at DATETIME(3) NOT NULL
       ) ENGINE=InnoDB`,
     );
+    const [updateDetailColumn] = await connection.query("SHOW COLUMNS FROM website_updates LIKE 'details'");
+    if (updateDetailColumn.length === 0) {
+      await connection.query(
+        "ALTER TABLE website_updates ADD COLUMN details VARCHAR(2000) NOT NULL DEFAULT '' AFTER title",
+      );
+    }
     const [migrations] = await connection.execute(
       'SELECT migration_key FROM app_migrations WHERE migration_key = ?',
       ['json_store_v1'],
@@ -516,32 +527,37 @@ function cleanUpdate(update) {
     id: update.id,
     category: update.category,
     title: update.title,
+    details: update.details || '',
     date: update.date,
     image: update.image,
   };
 }
 
-function validVillaInput(body) {
-  const { name, detail, nightlyRatePhp, image, tag } = body ?? {};
+function validVillaInput(body, existingImage = '') {
+  const { name, detail = '', nightlyRatePhp, image = '', tag = '' } = body ?? {};
   if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 100 ||
-      typeof detail !== 'string' || !detail.trim() || detail.trim().length > 300 ||
+      typeof detail !== 'string' || detail.trim().length > 300 ||
       !Number.isSafeInteger(nightlyRatePhp) || nightlyRatePhp < 1 || nightlyRatePhp > 10000000 ||
       typeof image !== 'string' || image.length > 1000 ||
-      typeof tag !== 'string' || !tag.trim() || tag.trim().length > 100) return null;
-  let imageUrl;
-  try {
-    imageUrl = new URL(image.trim());
-  } catch {
-    return null;
-  }
-  if (!['http:', 'https:'].includes(imageUrl.protocol)) return null;
+      typeof tag !== 'string' || tag.trim().length > 100) return null;
+  const normalizedImage = image.trim();
+  if (normalizedImage && normalizedImage !== existingImage &&
+      !/^\/uploads\/[a-f0-9]{32}\.(?:jpg|png|webp)$/.test(normalizedImage)) return null;
   return {
     name: name.trim(),
     detail: detail.trim(),
     nightlyRatePhp,
-    image: image.trim(),
+    image: normalizedImage,
     tag: tag.trim(),
   };
+}
+
+function villaImageExtension(image) {
+  if (image.length >= 3 && image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff) return 'jpg';
+  if (image.length >= 8 && image.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'png';
+  if (image.length >= 12 && image.toString('ascii', 0, 4) === 'RIFF' &&
+      image.toString('ascii', 8, 12) === 'WEBP') return 'webp';
+  return '';
 }
 
 function validBooking(body) {
@@ -553,6 +569,28 @@ function validBooking(body) {
     typeof name === 'string' && name.trim().length >= 2 && name.trim().length <= 100 &&
     typeof email === 'string' && email.trim().length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) &&
     typeof phone === 'string' && /^[+\d][\d\s().-]{6,23}$/.test(phone);
+}
+
+function makeBookingRecord(details, { customerId = null, status = 'pending' } = {}) {
+  const villa = store.villas.find((item) => item.name === details.stay);
+  const createdAt = new Date().toISOString();
+  return {
+    id: randomBytes(12).toString('hex'),
+    reference: `SC-${randomBytes(4).toString('hex').toUpperCase()}`,
+    customerId,
+    name: details.name.trim(),
+    email: details.email.trim().toLowerCase(),
+    phone: details.phone.trim(),
+    stay: details.stay,
+    checkin: details.checkin,
+    checkout: details.checkout,
+    guests: details.guests,
+    nightlyRatePhp: villa.nightlyRatePhp,
+    estimatedTotalPhp: dateNights(details.checkin, details.checkout) * villa.nightlyRatePhp,
+    status,
+    createdAt,
+    updatedAt: status === 'approved' ? createdAt : null,
+  };
 }
 
 async function notifyGuest(booking, outcome) {
@@ -610,6 +648,18 @@ app.get('/api/stays', (_request, response) => {
   });
 });
 
+app.post('/api/admin/villas/image', requireAdmin, express.raw({ type: 'application/octet-stream', limit: '5mb' }), (request, response) => {
+  if (!Buffer.isBuffer(request.body) || request.body.length === 0) {
+    return response.status(400).json({ error: 'Choose a villa photo to upload.' });
+  }
+  const extension = villaImageExtension(request.body);
+  if (!extension) return response.status(415).json({ error: 'Upload a valid JPG, PNG, or WebP image.' });
+  mkdirSync(uploadsDirectory, { recursive: true });
+  const filename = `${randomBytes(16).toString('hex')}.${extension}`;
+  writeFileSync(path.join(uploadsDirectory, filename), request.body, { flag: 'wx', mode: 0o644 });
+  response.status(201).json({ image: `/uploads/${filename}` });
+});
+
 app.get('/api/availability', (request, response) => {
   const { stay, month } = request.query;
   if (!store.villas.some((villa) => villa.name === stay) || typeof month !== 'string' || !/^\d{4}-\d{2}$/.test(month)) {
@@ -636,23 +686,7 @@ app.post('/api/bookings', async (request, response) => {
     phone: customer.phone,
   } : body;
   if (!validBooking(bookingDetails)) return response.status(400).json({ error: 'Please provide valid contact and stay details.' });
-  const villa = store.villas.find((item) => item.name === bookingDetails.stay);
-  const booking = {
-    id: randomBytes(12).toString('hex'),
-    reference: `SC-${randomBytes(4).toString('hex').toUpperCase()}`,
-    customerId: customer?.id || null,
-    name: bookingDetails.name.trim(),
-    email: bookingDetails.email.trim(),
-    phone: bookingDetails.phone.trim(),
-    stay: bookingDetails.stay,
-    checkin: bookingDetails.checkin,
-    checkout: bookingDetails.checkout,
-    guests: bookingDetails.guests,
-    nightlyRatePhp: villa.nightlyRatePhp,
-    estimatedTotalPhp: dateNights(bookingDetails.checkin, bookingDetails.checkout) * villa.nightlyRatePhp,
-    status: 'pending',
-    createdAt: new Date().toISOString(),
-  };
+  const booking = makeBookingRecord(bookingDetails, { customerId: customer?.id || null });
   const result = await transactStore((nextStore) => {
     if (hasConflict(nextStore, booking.stay, booking.checkin, booking.checkout)) {
       return { persist: false, error: 'Those dates are no longer available. Please choose another date range.' };
@@ -722,6 +756,32 @@ app.post('/api/customer/login', (request, response) => {
   response.json({ authenticated: true, customer: publicCustomer(customer) });
 });
 
+app.patch('/api/customer/profile', requireCustomer, async (request, response) => {
+  const { name, email, phone } = request.body ?? {};
+  const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 100 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || normalizedEmail.length > 254 ||
+      typeof phone !== 'string' || !/^[+\d][\d\s().-]{6,23}$/.test(phone.trim())) {
+    return response.status(400).json({ error: 'Enter a valid name, email address, and phone number.' });
+  }
+  const result = await transactStore((nextStore) => {
+    const customer = nextStore.customers.find((item) => item.id === request.customerSession.userId);
+    if (!customer) return { persist: false, error: 'Please sign in again.', status: 401 };
+    const emailInUse = nextStore.customers.some((item) => (
+      item.id !== customer.id && item.email.toLowerCase() === normalizedEmail
+    ));
+    if (emailInUse) {
+      return { persist: false, error: 'Another account already uses that email address.', status: 409 };
+    }
+    customer.name = name.trim();
+    customer.email = normalizedEmail;
+    customer.phone = phone.trim();
+    return { customer: publicCustomer(customer) };
+  });
+  if (result.error) return response.status(result.status).json({ error: result.error });
+  response.json({ customer: result.customer });
+});
+
 app.post('/api/customer/logout', (request, response) => {
   const session = parseSession(request, customerCookieName, 'customer');
   if (session) revokedSessions.set(session.id, session.expiry);
@@ -768,6 +828,28 @@ app.get('/api/admin/bookings', requireAdmin, (_request, response) => {
   response.json({
     bookings: [...store.bookings].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     reservations: store.reservations,
+  });
+});
+
+app.post('/api/admin/bookings/manual', requireAdmin, async (request, response) => {
+  const details = request.body ?? {};
+  if (!validBooking(details)) {
+    return response.status(400).json({ error: 'Enter valid guest contact details, stay, dates, and guest count.' });
+  }
+  const booking = makeBookingRecord(details, { status: 'approved' });
+  const result = await transactStore((nextStore) => {
+    if (hasConflict(nextStore, booking.stay, booking.checkin, booking.checkout)) {
+      return { persist: false, error: 'Those dates overlap an existing request, booking, or admin reservation.' };
+    }
+    nextStore.bookings.push(booking);
+    return { booking };
+  });
+  if (result.error) return response.status(409).json({ error: result.error });
+  const notifications = await notifyGuest(result.booking, 'approved');
+  response.status(201).json({
+    booking: result.booking,
+    bookingReference: result.booking.reference,
+    notifications,
   });
 });
 
@@ -824,17 +906,19 @@ app.delete('/api/admin/reservations/:id', requireAdmin, async (request, response
 });
 
 app.post('/api/admin/updates', requireAdmin, async (request, response) => {
-  const { title, category, image = '' } = request.body ?? {};
+  const { title, category, details = '', image = '' } = request.body ?? {};
   if (typeof title !== 'string' || !title.trim() || title.length > 140 ||
       typeof category !== 'string' || !category.trim() || category.length > 80 ||
+      typeof details !== 'string' || details.length > 2000 ||
       typeof image !== 'string' || image.length > 1000 ||
       (image && !/^https?:\/\//i.test(image))) {
-    return response.status(400).json({ error: 'Please provide a title, category, and valid image URL.' });
+    return response.status(400).json({ error: 'Please provide a title, category, update details of up to 2,000 characters, and a valid image URL.' });
   }
   const update = {
     id: randomBytes(12).toString('hex'),
     title: title.trim(),
     category: category.trim(),
+    details: details.trim(),
     date: new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric' }).format(new Date()),
     image: image.trim() || 'https://images.unsplash.com/photo-1519046904884-53103b34b206?auto=format&fit=crop&w=900&q=85',
   };
@@ -846,11 +930,12 @@ app.post('/api/admin/updates', requireAdmin, async (request, response) => {
 });
 
 app.put('/api/admin/updates/:id', requireAdmin, async (request, response) => {
-  const { title, category, image } = request.body ?? {};
+  const { title, category, details = '', image } = request.body ?? {};
   if (typeof title !== 'string' || !title.trim() || title.length > 140 ||
       typeof category !== 'string' || !category.trim() || category.length > 80 ||
+      typeof details !== 'string' || details.length > 2000 ||
       typeof image !== 'string' || image.length > 1000 || !/^https?:\/\//i.test(image)) {
-    return response.status(400).json({ error: 'Please provide a title, category, and valid image URL.' });
+    return response.status(400).json({ error: 'Please provide a title, category, update details of up to 2,000 characters, and a valid image URL.' });
   }
   const result = await transactStore((nextStore) => {
     const index = nextStore.updates.findIndex((item) => item.id === request.params.id);
@@ -859,6 +944,7 @@ app.put('/api/admin/updates/:id', requireAdmin, async (request, response) => {
       ...nextStore.updates[index],
       title: title.trim(),
       category: category.trim(),
+      details: details.trim(),
       image: image.trim(),
       date: new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric' }).format(new Date()),
     };
@@ -883,7 +969,7 @@ app.delete('/api/admin/updates/:id', requireAdmin, async (request, response) => 
 
 app.post('/api/admin/villas', requireAdmin, async (request, response) => {
   const villaInput = validVillaInput(request.body);
-  if (!villaInput) return response.status(400).json({ error: 'Enter a name, description, valid nightly price, image URL, and tag.' });
+  if (!villaInput) return response.status(400).json({ error: 'Enter a villa name and valid nightly price.' });
   const result = await transactStore((nextStore) => {
     if (nextStore.villas.some((villa) => villa.name.toLocaleLowerCase() === villaInput.name.toLocaleLowerCase())) {
       return { persist: false, error: 'A villa with that name already exists.' };
@@ -897,8 +983,9 @@ app.post('/api/admin/villas', requireAdmin, async (request, response) => {
 });
 
 app.put('/api/admin/villas/:id', requireAdmin, async (request, response) => {
-  const villaInput = validVillaInput(request.body);
-  if (!villaInput) return response.status(400).json({ error: 'Enter a name, description, valid nightly price, image URL, and tag.' });
+  const existingVilla = store.villas.find((villa) => villa.id === request.params.id);
+  const villaInput = validVillaInput(request.body, existingVilla?.image);
+  if (!villaInput) return response.status(400).json({ error: 'Enter a villa name and valid nightly price.' });
   const result = await transactStore((nextStore) => {
     const index = nextStore.villas.findIndex((villa) => villa.id === request.params.id);
     if (index < 0) return { persist: false, error: { status: 404, message: 'Villa not found.' } };
@@ -934,13 +1021,18 @@ app.delete('/api/admin/villas/:id', requireAdmin, async (request, response) => {
   response.json({ removed: true });
 });
 
+app.use('/uploads', express.static(uploadsDirectory, { maxAge: '1d', immutable: true }));
 app.use(express.static(path.join(__dirname, 'dist')));
 app.get(/.*/, (_request, response) => response.sendFile(path.join(__dirname, 'dist', 'index.html')));
 
 app.use((error, _request, response, next) => {
   console.error('Request failed:', error.message);
   if (response.headersSent) return next(error);
-  response.status(500).json({ error: 'The server could not complete that request. Please try again.' });
+  response.status(error.status === 413 ? 413 : 500).json({
+    error: error.status === 413
+      ? 'The villa photo must be 5 MB or smaller.'
+      : 'The server could not complete that request. Please try again.',
+  });
 });
 
 async function startServer() {

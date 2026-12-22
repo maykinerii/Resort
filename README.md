@@ -22,12 +22,16 @@ npm run server
 npm run dev
 ```
 
-Open the Vite URL to view the Palawan-inspired resort site. Guests can create an account or book without signing in. The separate admin dashboard is at `/admin`. The Vite development server proxies `/api` requests to `localhost:3001`. For production, build the site and run `npm start`; configure the same environment variables in the server environment.
+Open the Vite URL to view the Palawan-inspired resort site. Guests can create an account or book without signing in. The separate admin dashboard is at `/admin`. The Vite development server proxies `/api` requests and uploaded images to `localhost:3001`. For production, build the site and run `npm start`; configure the same environment variables in the server environment.
 
 ## Booking and admin
 
-- Guests can create an account to save contact details and view their requests, or book as a guest with no login. Either way, they provide their name, email, and phone number; requests stay pending until an admin approves or declines them.
-- Admins can sign in at `/admin` to review requests, reserve dates, release their own reserved dates, publish/edit/remove journal updates, and add/edit/remove villas with their descriptions, photos, and nightly prices.
+- Guests can create an account to save contact details and view their requests, or book as a guest with no login. Signed-in guest names appear in the navbar with their role, and guests can update their name, email, and phone number from their account. Either way, booking requests stay pending until an admin approves or declines them.
+- Guest and admin sign in through the same role-selecting screen in the guest account dialog or at `/admin`. A verified admin sign-in opens the dashboard directly; the dashboard link for an already signed-in admin opens in a new tab. Their credentials, server endpoints, and sessions remain separate, and signing out of the admin dashboard returns to the resort home page.
+- Admin access uses one shared password-only account, displayed as “Resort Admin (Admin)”; it does not have individual profile details.
+- The resort navbar shows signed-in identities and roles. Admins can review requests (the Pending filter is selected by default), create direct bookings that are approved immediately, see approved booking estimates and per-villa summaries in a pie chart filterable by estimated rent, approved bookings, booked nights, or pending requests, reserve dates for maintenance/private events, release reservations, publish/edit/remove journal updates, and add/edit/remove villas. Direct bookings check for conflicts and do not wait for guest approval. Rental values are estimates, not payments collected. Villa name and nightly rate are required; the description and badge are optional. Villa photos can be uploaded or dragged onto the form as JPG, PNG, or WebP files up to 5 MB.
+- Select a villa or journal post on the resort site to open its details. Admins can add optional details to each journal update. Missing or unavailable photos use a bundled local fallback image.
+- Guests can save favorite stays on their device and filter the villa collection to saved stays.
 - Calendar colors: blue is available, orange is reserved by the admin, green is booked, and yellow is awaiting approval.
 - Default nightly rates are ₱2,000 for Garden Hideaway, ₱5,000 for Ocean House, and ₱10,000 for The Palm Residence. Admins can update rates in the dashboard; prices and booking estimates are stored persistently. Estimated totals are displayed in Philippine pesos; there is no online payment or checkout.
 - With MySQL configured, booking requests, guest accounts, salted customer and admin credential hashes, reservations, website announcements, villa details, and nightly prices are stored in the `solara_cove` database. Passwords are never stored as plaintext. The old `data/solara.json` store is imported once when the configured database is empty.
