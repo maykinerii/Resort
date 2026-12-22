@@ -28,7 +28,10 @@ CREATE TABLE IF NOT EXISTS bookings (
   guests TINYINT UNSIGNED NOT NULL,
   nightly_rate_php INT UNSIGNED NOT NULL,
   estimated_total_php BIGINT UNSIGNED NOT NULL,
-  status ENUM('pending', 'approved', 'rejected') NOT NULL,
+  payment_method VARCHAR(100) NULL,
+  payment_reference VARCHAR(100) NULL,
+  payment_proof_id VARCHAR(40) NULL,
+  status ENUM('pending', 'approved', 'rejected', 'cancelled') NOT NULL,
   created_at DATETIME(3) NOT NULL,
   updated_at DATETIME(3) NULL,
   CONSTRAINT fk_bookings_customer FOREIGN KEY (customer_id)
@@ -55,6 +58,7 @@ CREATE TABLE IF NOT EXISTS website_updates (
   details VARCHAR(2000) NOT NULL DEFAULT '',
   published_date VARCHAR(40) NOT NULL,
   image VARCHAR(1000) NOT NULL,
+  images_json TEXT NULL,
   position INT UNSIGNED NOT NULL
 ) ENGINE=InnoDB;
 
@@ -70,6 +74,15 @@ CREATE TABLE IF NOT EXISTS villas (
   nightly_rate_php INT UNSIGNED NOT NULL,
   image VARCHAR(1000) NOT NULL,
   tag VARCHAR(100) NOT NULL,
+  position INT UNSIGNED NOT NULL DEFAULT 0
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS payment_methods (
+  id VARCHAR(24) PRIMARY KEY,
+  name VARCHAR(80) NOT NULL,
+  account_name VARCHAR(120) NOT NULL,
+  account_number VARCHAR(80) NOT NULL,
+  qr_image VARCHAR(1000) NOT NULL,
   position INT UNSIGNED NOT NULL DEFAULT 0
 ) ENGINE=InnoDB;
 

@@ -89,6 +89,7 @@ h1 em, h2 em { font-weight: 400; }
 .calendar-day.day-booked { color: white; background: #6f9c79; }
 .calendar-day.day-reserved { color: white; background: #d98b52; }
 .calendar-day.day-pending { color: #473b25; background: #e7c56e; }
+.calendar-day.checkout-boundary { box-shadow: inset 0 -3px #315f53; }
 .calendar-day.selected { outline: 2px solid #263d31; outline-offset: 1px; }
 .calendar-legend { display: flex; flex-wrap: wrap; gap: 8px 11px; margin-top: 14px; }
 .calendar-legend span { display: inline-flex; align-items: center; gap: 5px; color: #677168; font-size: 8px; }
@@ -96,6 +97,7 @@ h1 em, h2 em { font-weight: 400; }
 .legend-dot.reserved { background: #d98b52; }
 .legend-dot.booked { background: #6f9c79; }
 .legend-dot.pending { background: #e7c56e; }
+.legend-dot.checkout-boundary { border: 1px solid #315f53; background: linear-gradient(0deg, #315f53 0 2px, transparent 2px 100%); }
 .calendar-hint { margin: 10px 0 0; color: #818a81; font-size: 8px; line-height: 1.5; }
 .section-wrap { max-width: 1170px; width: 76%; margin: 0 auto; }
 .welcome { display: grid; grid-template-columns: 1.07fr .85fr; align-items: center; gap: 11%; padding-top: 120px; padding-bottom: 125px; }
@@ -182,6 +184,21 @@ h1 em, h2 em { font-weight: 400; }
 .guest-details-form input:focus { border-color: #748779; }
 .guest-details-form input:read-only { color: #68746d; background: #f0eee7; }
 .guest-details-form .demo-caption { margin: 0; }
+.guest-payment-step { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid #e2e5dc; border-radius: 12px; background: #f5f5ee; }
+.guest-payment-step h3 { margin: -4px 0 0; font: 20px var(--serif); }
+.guest-payment-step > label { color: #53665b; font-size: 9px; font-weight: 600; }
+.guest-payment-step select { min-height: 40px; padding: 0 10px; border: 1px solid #d5d9d0; border-radius: 9px; color: var(--ink); background: white; }
+.guest-payment-instructions { display: flex; flex-direction: column; gap: 5px; padding: 12px; border-radius: 10px; background: white; color: #657066; font-size: 9px; line-height: 1.5; }
+.guest-payment-instructions img { width: min(100%, 220px); max-height: 220px; margin: 0 auto 5px; object-fit: contain; }
+.guest-payment-instructions strong { color: var(--ink); font: 16px var(--serif); }
+.payment-complete-check { display: flex !important; flex-direction: row !important; align-items: flex-start; gap: 9px !important; color: #657066; font-size: 9px; line-height: 1.5; }
+.payment-complete-check input { flex: 0 0 auto; width: 15px; height: 15px; margin: 0; accent-color: var(--green); }
+.payment-proof-field { display: flex; flex-direction: column; gap: 7px; color: #53665b; font-size: 9px; font-weight: 600; }
+.payment-proof-field > input[type="file"] { height: auto; min-height: 40px; padding: 8px; background: #fff; }
+.payment-proof-help { color: #899087; font-size: 8px; font-weight: 400; }
+.payment-proof-preview { display: block; width: min(100%, 220px); max-height: 220px; margin: 4px auto; object-fit: contain; }
+.payment-proof-field .text-button { align-self: flex-start; }
+.payment-proof-error { margin: 0; color: #9c523d; font-size: 9px; font-weight: 400; }
 .booking-estimate { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; align-items: center; padding: 16px 0; border-bottom: 1px solid #dedfd8; }
 .booking-estimate span { color: #737d74; font-size: 10px; }
 .booking-estimate strong { color: var(--green); font: 20px var(--serif); }
@@ -237,6 +254,7 @@ h1 em, h2 em { font-weight: 400; }
 .modal-dates > div + div { padding-left: 18px; border-left: 1px solid #dedfd8; }
 .modal-dates span, .reference-number span { color: #899087; font-size: 8px; font-weight: 700; letter-spacing: .12em; }
 .modal-dates strong { font-size: 11px; font-weight: 500; }
+.modal-dates strong small { display: block; margin-top: 4px; color: #737d74; font-size: 9px; }
 .modal-total { display: flex; justify-content: space-between; align-items: center; padding: 18px 0; }
 .modal-total span { color: #737d74; font-size: 10px; }
 .modal-total strong { font: 20px var(--serif); }
@@ -272,9 +290,49 @@ h1 em, h2 em { font-weight: 400; }
 .booking-status { padding: 4px 8px; border-radius: 20px; color: #6b612f; background: #f1e7c7; font-size: 8px; text-transform: uppercase; }
 .booking-status.status-approved { color: #315b3d; background: #e2ede0; }
 .booking-status.status-rejected { color: #874d3b; background: #f4e3d9; }
+.booking-status.status-cancelled { color: #7c4840; background: #f4e3df; }
 .admin-estimate { padding-top: 3px; color: var(--green); font-size: 10px; }
+.admin-booking-edit-form { flex: 1 1 100%; display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid #e6dece; border-radius: 12px; background: #f9f7f0; }
+.admin-booking-edit-form label { display: flex; flex-direction: column; gap: 5px; color: #53665b; font-size: 9px; font-weight: 600; }
+.admin-booking-edit-form input, .admin-booking-edit-form select { min-height: 38px; padding: 0 9px; border: 1px solid #d5d9d0; border-radius: 8px; color: var(--ink); background: white; font: 11px 'DM Sans', sans-serif; }
+.admin-booking-edit-form > p { margin: 0; color: #818a81; font-size: 9px; line-height: 1.5; }
+.admin-payment-proof { display: inline-flex; width: fit-content; flex-direction: column; align-items: flex-start; gap: 5px; color: #49675a; font-size: 9px; }
+.admin-payment-proof img { display: block; width: min(100%, 180px); max-height: 180px; border: 1px solid #e6dece; border-radius: 8px; object-fit: contain; background: white; }
 .admin-management-section { margin-top: 38px; padding-top: 28px; border-top: 1px solid #e6dece; }
 .admin-management-section .admin-form { max-width: 580px; }
+.admin-date-manager { max-width: 580px; margin-bottom: 25px; padding: 18px; border: 1px solid #ece7da; border-radius: 15px; background: #f9f7f0; }
+.admin-date-mode-selector { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid #dedfd8; }
+.admin-date-mode-selector button { padding: 11px 8px; border: 0; border-bottom: 2px solid transparent; color: #777e74; background: transparent; font-size: 10px; }
+.admin-date-mode-selector button.active { border-bottom-color: var(--green); color: var(--green); }
+.admin-date-manager > p { margin: 12px 0 17px; color: #777064; font-size: 10px; line-height: 1.6; }
+.admin-date-manager .admin-form { max-width: none; }
+.payment-method-form { padding: 18px; border: 1px solid #ece7da; border-radius: 15px; background: #f9f7f0; }
+.payment-method-form input[type="file"] { padding: 10px; }
+.payment-qr-preview { display: block; width: min(100%, 180px); max-height: 180px; margin: 8px 0; object-fit: contain; background: white; }
+.payment-method-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 20px; }
+.payment-method-card { display: flex; min-width: 0; align-items: center; gap: 12px; padding: 12px; border: 1px solid #ece7da; border-radius: 13px; background: white; }
+.payment-method-card > img { width: 76px; height: 76px; object-fit: contain; }
+.payment-method-card > div:nth-child(2) { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 4px; }
+.payment-method-card strong { color: var(--ink); font: 15px var(--serif); }
+.payment-method-card span { overflow-wrap: anywhere; color: #657066; font-size: 9px; }
+.payment-method-card .admin-actions { flex-direction: column; }
+.update-photo-field { display: flex; flex-direction: column; gap: 8px; color: #53665b; font-size: 10px; font-weight: 600; }
+.update-photo-upload { position: relative; display: flex; min-height: 70px; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 12px; border: 1px dashed #b9c3b8; border-radius: 10px; color: #52695d; background: #fffefa; cursor: pointer; text-align: center; }
+.update-photo-upload input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.update-photo-upload span { color: #899087; font-size: 8px; font-weight: 400; }
+.update-photo-error { margin: 0; color: #9c523d; font-size: 9px; font-weight: 400; }
+.update-photo-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.update-photo-card { min-width: 0; overflow: hidden; border: 1px solid #e1e4dc; border-radius: 10px; background: white; }
+.update-photo-card > img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: #eeeee7; }
+.update-photo-choice { display: flex !important; flex-direction: row !important; align-items: center; gap: 5px !important; padding: 7px; color: #657066 !important; font-size: 8px !important; letter-spacing: 0 !important; }
+.update-photo-choice input { flex: 0 0 auto; margin: 0; accent-color: var(--green); }
+.update-photo-card > .text-button { margin: 0 5px 5px; font-size: 8px; }
+.content-dialog-gallery { margin: 18px 0; }
+.content-dialog-gallery .content-dialog-image { margin: 0; }
+.content-dialog-thumbnails { display: flex; gap: 8px; overflow-x: auto; padding: 10px 1px 2px; }
+.content-dialog-thumbnails button { flex: 0 0 58px; width: 58px; height: 58px; overflow: hidden; padding: 0; border: 2px solid transparent; border-radius: 7px; background: #e9e9df; }
+.content-dialog-thumbnails button.active { border-color: var(--green); }
+.content-dialog-thumbnails img { width: 100%; height: 100%; object-fit: cover; }
 .admin-dashboard-page .admin-reservation { border-color: #e6dece; }
 .admin-loading { padding: 20px 0; color: #777064; font-size: 11px; }
 
@@ -299,6 +357,8 @@ h1 em, h2 em { font-weight: 400; }
   .admin-section { padding-right: 9%; padding-left: 9%; }
   .admin-inner { gap: 9%; }
   .admin-main { width: 90%; }
+  .payment-method-list { grid-template-columns: 1fr; }
+  .update-photo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 680px) {
   html { scroll-padding-top: 78px; }
@@ -498,6 +558,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .admin-availability-calendar .calendar-day { display: flex; align-items: center; justify-content: center; border-radius: 8px; font: 10px 'DM Sans', sans-serif; }
 .admin-availability-calendar .calendar-day.day-available { color: #355d4d; background: #e6f0e5; }
 .admin-availability-calendar .calendar-day.day-rejected { color: #874d3b; background: #f4e3d9; }
+.admin-availability-calendar .calendar-day.checkout-boundary { box-shadow: inset 0 -3px #315f53; }
 .admin-availability-calendar .calendar-day.filtered-out { opacity: .3; }
 .legend-dot.rejected { background: #c9826b; }
 

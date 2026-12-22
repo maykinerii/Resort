@@ -1,4 +1,5 @@
 import React from 'react';
+import { checkinTime, checkoutTime } from '../bookingTimes.js';
 
 export default function AdminAvailabilityCalendar({ villa, bookings, reservations, month, statusFilter, onMonthChange }) {
   const year = month.getFullYear();
@@ -8,7 +9,8 @@ export default function AdminAvailabilityCalendar({ villa, bookings, reservation
   const offset = (firstDay.getDay() + 6) % 7;
   const label = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric' }).format(month);
   const cells = [...Array(offset).fill(null), ...Array.from({ length: daysInMonth }, (_, index) => index + 1)];
-  const villaBookings = bookings.filter((item) => item.stay === villa && item.status !== 'rejected');
+  const villaBookings = bookings.filter((item) =>
+    item.stay === villa && !['rejected', 'cancelled'].includes(item.status));
   const rejectedBookings = bookings.filter((item) => item.stay === villa && item.status === 'rejected');
   const villaReservations = reservations.filter((item) => item.stay === villa);
 
@@ -36,9 +38,12 @@ export default function AdminAvailabilityCalendar({ villa, bookings, reservation
         if (!day) return <span className="calendar-empty" key={`empty-${index}`} />;
         const status = getStatus(day);
         const date = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-        const description = status === 'pending' ? 'pending request' : status === 'reserved' ? 'admin reserved' : status;
+        const isBookingCheckoutDate = villaBookings.some((item) => item.checkout === date);
+        const description = `${status === 'pending' ? 'pending request' : status === 'reserved' ? 'admin reserved' : status}${isBookingCheckoutDate
+          ? `; check-out by ${checkoutTime}, possible new check-in from ${checkinTime} if otherwise available`
+          : ''}`;
         const dimmed = statusFilter !== 'all' && status !== statusFilter;
-        return <span className={`calendar-day day-${status}${dimmed ? ' filtered-out' : ''}`} key={date} aria-label={`${date}: ${description}`} title={`${date}: ${description}`}>{day}</span>;
+        return <span className={`calendar-day day-${status}${isBookingCheckoutDate ? ' checkout-boundary' : ''}${dimmed ? ' filtered-out' : ''}`} key={date} aria-label={`${date}: ${description}`} title={`${date}: ${description}`}>{day}</span>;
       })}
     </div>
     <div className="calendar-legend" aria-label="Availability legend">
@@ -47,6 +52,8 @@ export default function AdminAvailabilityCalendar({ villa, bookings, reservation
       <span><i className="legend-dot booked" /> Booked</span>
       <span><i className="legend-dot reserved" /> Admin reserved</span>
       <span><i className="legend-dot rejected" /> Rejected request</span>
+      <span><i className="legend-dot checkout-boundary" /> Check-out date</span>
     </div>
+    <p className="calendar-hint">Colored booking dates are overnight stays. Check-out is by {checkoutTime}; the check-out date can be available for a new check-in from {checkinTime}.</p>
   </div>;
 }

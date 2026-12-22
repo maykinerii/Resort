@@ -3,6 +3,8 @@ import GuestProfileForm from '../account/GuestProfileForm.jsx';
 import AuthPanel from '../auth/AuthPanel.jsx';
 import Icon from '../components/Icon.jsx';
 import ImageWithFallback from '../components/ImageWithFallback.jsx';
+import { checkinTime, checkoutTime, formatBookingDate } from '../bookingTimes.js';
+import PaymentProofInput from './PaymentProofInput.jsx';
 
 export default function BookingDialog({
   modal,
@@ -15,6 +17,11 @@ export default function BookingDialog({
   customer,
   customerBookings,
   confirmation,
+  paymentMethods,
+  paymentDetails,
+  setPaymentDetails,
+  paymentProofFile,
+  setPaymentProofFile,
   busy,
   notice,
   submitBooking,
@@ -46,16 +53,34 @@ export default function BookingDialog({
       {modal === 'booking' && <>
         <span className="eyebrow">YOUR ISLAND STAY</span><h2 id="modal-title">A little closer<br />to <em>the water.</em></h2>
         <div className="modal-stay"><ImageWithFallback src={selectedStay.image} alt="" /><div><strong>{selectedStay.name}</strong><span>{booking.guests} {booking.guests === '1' ? 'guest' : 'guests'} · {nights} {nights === 1 ? 'night' : 'nights'}</span></div></div>
-        <div className="modal-dates"><div><span>CHECK IN</span><strong>{new Date(`${booking.checkin}T00:00:00`).toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' })}</strong></div><div><span>CHECK OUT</span><strong>{new Date(`${booking.checkout}T00:00:00`).toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' })}</strong></div></div>
-        <div className="booking-estimate"><span>{formatPhp(selectedRate)} × {nights} {nights === 1 ? 'night' : 'nights'}</span><strong>{formatPhp(selectedRate * nights)}</strong><small>Estimated total · Philippine pesos · no payment collected now</small></div>
+        <div className="modal-dates"><div><span>CHECK IN</span><strong>{formatBookingDate(booking.checkin)}<small>{checkinTime}</small></strong></div><div><span>CHECK OUT</span><strong>{formatBookingDate(booking.checkout)}<small>{checkoutTime}</small></strong></div></div>
+        <div className="booking-estimate"><span>{formatPhp(selectedRate)} × {nights} {nights === 1 ? 'night' : 'nights'}</span><strong>{formatPhp(selectedRate * nights)}</strong><small>Total due by bank/e-wallet transfer · Philippine pesos</small></div>
         <form className="guest-details-form" onSubmit={submitBooking}>
+          <div className="guest-payment-step">
+            <span className="eyebrow">PAYMENT BEFORE REQUEST</span>
+            <h3>Complete your transfer</h3>
+            {paymentMethods.length > 0 ? <>
+              <label>Choose a bank or e-wallet<select required value={paymentDetails.paymentMethodId} onChange={(event) => setPaymentDetails({ ...paymentDetails, paymentMethodId: event.target.value })}>
+                {paymentMethods.map((method) => <option key={method.id} value={method.id}>{method.name}</option>)}
+              </select></label>
+              {paymentMethods.filter((method) => method.id === paymentDetails.paymentMethodId).map((method) => <div className="guest-payment-instructions" key={method.id}>
+                <img src={method.qrImage} alt={`${method.name} payment QR code`} />
+                <strong>{method.name}</strong><span>Account name: {method.accountName}</span><span>Account number: {method.accountNumber}</span>
+                <span>Transfer {formatPhp(selectedRate * nights)} and enter the transaction reference below.</span>
+              </div>)}
+              <label>Payment transaction reference<input required minLength="3" maxLength="100" value={paymentDetails.paymentReference} onChange={(event) => setPaymentDetails({ ...paymentDetails, paymentReference: event.target.value })} placeholder="Reference from your payment receipt" /></label>
+              <PaymentProofInput file={paymentProofFile} onFileChange={setPaymentProofFile} />
+              <label className="payment-complete-check"><input required type="checkbox" checked={paymentDetails.paymentCompleted} onChange={(event) => setPaymentDetails({ ...paymentDetails, paymentCompleted: event.target.checked })} /><span>I have completed the transfer for the amount shown above.</span></label>
+              <p className="demo-caption">The resort will verify your transaction reference and screenshot before approving your booking request. Proof is only available to resort admins.</p>
+            </> : <p className="inline-notice" role="status">Booking is temporarily unavailable until the resort configures a payment method.</p>}
+          </div>
           {customer ? <div className="account-booking-note"><strong>Booking with your account</strong><span>{customer.name} · {customer.email} · {customer.phone}</span></div> : <div className="account-booking-note"><span>Want faster booking next time?</span><button className="text-button" type="button" onClick={() => openAccount(true)}>Sign up or sign in</button><span>Or continue as a guest below.</span></div>}
           <label>Your name<input required autoComplete="name" maxLength="100" readOnly={Boolean(customer)} value={booking.name} onChange={(event) => setBooking({ ...booking, name: event.target.value })} /></label>
           <label>Email address<input required type="email" autoComplete="email" maxLength="254" readOnly={Boolean(customer)} value={booking.email} onChange={(event) => setBooking({ ...booking, email: event.target.value })} /></label>
           <label>Phone number<input required type="tel" autoComplete="tel" maxLength="24" readOnly={Boolean(customer)} value={booking.phone} onChange={(event) => setBooking({ ...booking, phone: event.target.value })} placeholder="+63 912 345 6789" /></label>
           {notice && <p className="inline-notice" role="alert">{notice}</p>}
-          <button className="button button-dark modal-action" type="submit" disabled={busy}>{busy ? 'Sending request…' : 'Send booking request'} <Icon name="arrow" size={16} /></button>
-          <p className="demo-caption">No payment is taken. Your stay is confirmed only after the resort approves your request.</p>
+          <button className="button button-dark modal-action" type="submit" disabled={busy || paymentMethods.length === 0}>{busy ? 'Submitting request…' : 'Submit paid booking request'} <Icon name="arrow" size={16} /></button>
+          <p className="demo-caption">Your request and payment reference are submitted for resort review; your stay is confirmed only after approval. For changes to your dates or villa, contact the resort directly.</p>
         </form>
       </>}
       {modal === 'account' && <>
@@ -69,7 +94,8 @@ export default function BookingDialog({
             ? <GuestProfileForm customer={customer} busy={profileBusy} onSave={updateCustomerProfile} onCancel={() => setEditingProfile(false)} />
             : <p className="account-welcome">{customer.email}<br />{customer.phone}</p>}
           <h3 className="account-bookings-title">Your booking requests</h3>
-          {customerBookings.length ? customerBookings.map((item) => <div className="account-booking-row" key={item.id}><strong>{item.stay}</strong><span>{item.checkin} to {item.checkout} · {item.status}</span>{Number.isFinite(item.estimatedTotalPhp) && <span>{formatPhp(item.estimatedTotalPhp)} estimated</span>}</div>) : <p className="demo-caption">Your requests will show here once you book a stay.</p>}
+          <p className="demo-caption">For changes to your dates or villa, please contact the resort. Guest accounts cannot edit bookings.</p>
+          {customerBookings.length ? customerBookings.map((item) => <div className="account-booking-row" key={item.id}><strong>{item.stay}</strong><span>Check-in: {formatBookingDate(item.checkin)} at {checkinTime}</span><span>Check-out: {formatBookingDate(item.checkout)} by {checkoutTime} · {item.status}</span>{Number.isFinite(item.estimatedTotalPhp) && <span>{formatPhp(item.estimatedTotalPhp)} estimated</span>}</div>) : <p className="demo-caption">Your requests will show here once you book a stay.</p>}
           <button className="button button-outline modal-action" type="button" disabled={profileBusy} onClick={logoutCustomer}>Sign out and continue as guest</button>
         </> : <AuthPanel
           initialRole="guest"
@@ -79,7 +105,7 @@ export default function BookingDialog({
           onAdminAuthenticated={onAdminAuthenticated}
         />}
       </>}
-      {modal === 'confirmed' && confirmation && <div className="confirmed"><span className="confirmed-icon"><Icon name="check" size={27} /></span><span className="eyebrow">REQUEST RECEIVED</span><h2 id="modal-title">A little closer<br /><em>to your getaway.</em></h2><p>Your request is pending approval. We’ll contact you by email or phone once the resort reviews your dates. No payment is taken now.</p><div className="reference-number"><span>BOOKING REFERENCE</span><strong>{confirmation.bookingReference}</strong></div><button className="button button-dark modal-action" onClick={closeModal}>Back to the island</button></div>}
+      {modal === 'confirmed' && confirmation && <div className="confirmed"><span className="confirmed-icon"><Icon name="check" size={27} /></span><span className="eyebrow">REQUEST RECEIVED</span><h2 id="modal-title">A little closer<br /><em>to your getaway.</em></h2><p>Check-in: {formatBookingDate(booking.checkin)} at {checkinTime}. Check-out: {formatBookingDate(booking.checkout)} by {checkoutTime}. Your booking request, payment reference, and screenshot are pending resort review. We’ll contact you by email or phone once the resort verifies the transfer and reviews your dates.</p><div className="reference-number"><span>BOOKING REFERENCE</span><strong>{confirmation.bookingReference}</strong></div><button className="button button-dark modal-action" onClick={closeModal}>Back to the island</button></div>}
     </section>
   </div>;
 }
