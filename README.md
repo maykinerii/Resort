@@ -26,7 +26,7 @@ Open the Vite URL to view the Palawan-inspired resort site. Guests can create an
 
 ## Vercel deployment
 
-Use Vercel's Vite preset, the repository root, `npm run build`, and `dist` as the output directory. Vercel serves the Vite frontend and routes `/api/*` through `api/[...path].js` to the Express API. Initialize a reachable external MySQL database with `database/schema.sql`, then set `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_DATABASE`, `ADMIN_PASSWORD`, and a stable, long random `SESSION_SECRET` in the Vercel project environment. API requests return a JSON 503 response when persistent MySQL or the stable session secret is missing; Vercel's function filesystem is not a persistent data store.
+Use Vercel's Vite preset, the repository root, `npm run build`, and `dist` as the output directory. Vercel serves the Vite frontend and routes `/api/*` through `vercel.json` to the shared `api/index.js` Express handler. Initialize a reachable external MySQL database with `database/schema.sql`, then set `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_DATABASE`, `ADMIN_PASSWORD`, and a stable, long random `SESSION_SECRET` in the Vercel project environment. API requests return a JSON 503 response when persistent MySQL or the stable session secret is missing; Vercel's function filesystem is not a persistent data store.
 
 Villa photo uploads currently require local disk storage and are disabled on Vercel until an external object-storage service is connected. The API also rewrites its complete data snapshot per transaction and is designed for a single server instance; use a persistent single-instance backend or refactor writes for serverless concurrency before relying on high-traffic Vercel functions.
 

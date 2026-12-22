@@ -3,14 +3,14 @@ export default async function handler(request, response) {
     const { app, initializeServer } = await import('../server.js');
     await initializeServer();
     const requestUrl = new URL(request.url || '/', 'http://vercel.local');
-    if (requestUrl.pathname !== '/api' && !requestUrl.pathname.startsWith('/api/')) {
-      const routePath = request.query?.path;
-      const segments = Array.isArray(routePath) ? routePath : routePath ? [routePath] : [];
-      const apiPath = segments.length
-        ? `/api/${segments.map((segment) => encodeURIComponent(segment)).join('/')}`
-        : `/api${requestUrl.pathname === '/' ? '' : requestUrl.pathname}`;
-      request.url = `${apiPath}${requestUrl.search}`;
-    }
+    const routePath = request.query?.__api_path;
+    const rawPath = Array.isArray(routePath) ? routePath.join('/') : routePath;
+    const segments = typeof rawPath === 'string' ? rawPath.split('/').filter(Boolean) : [];
+    const apiPath = segments.length
+      ? `/api/${segments.map((segment) => encodeURIComponent(segment)).join('/')}`
+      : '/api';
+    requestUrl.searchParams.delete('__api_path');
+    request.url = `${apiPath}${requestUrl.searchParams.size ? `?${requestUrl.searchParams}` : ''}`;
     return app(request, response);
   } catch (error) {
     console.error('Vercel API initialization failed:', error.message);
