@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const __filename = fileURLToPath(import.meta.url);
 const envFile = path.join(__dirname, '.env');
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 
@@ -649,6 +650,9 @@ app.get('/api/stays', (_request, response) => {
 });
 
 app.post('/api/admin/villas/image', requireAdmin, express.raw({ type: 'application/octet-stream', limit: '5mb' }), (request, response) => {
+  if (process.env.VERCEL) {
+    return response.status(501).json({ error: 'Villa photo uploads require external object storage on Vercel.' });
+  }
   if (!Buffer.isBuffer(request.body) || request.body.length === 0) {
     return response.status(400).json({ error: 'Choose a villa photo to upload.' });
   }
@@ -1021,9 +1025,12 @@ app.delete('/api/admin/villas/:id', requireAdmin, async (request, response) => {
   response.json({ removed: true });
 });
 
-app.use('/uploads', express.static(uploadsDirectory, { maxAge: '1d', immutable: true }));
-app.use(express.static(path.join(__dirname, 'dist')));
-app.get(/.*/, (_request, response) => response.sendFile(path.join(__dirname, 'dist', 'index.html')));
+app.use('/api', (_request, response) => response.status(404).json({ error: 'API endpoint not found.' }));
+if (!process.env.VERCEL) {
+  app.use('/uploads', express.static(uploadsDirectory, { maxAge: '1d', immutable: true }));
+  app.use(express.static(path.join(__dirname, 'dist')));
+  app.get(/.*/, (_request, response) => response.sendFile(path.join(__dirname, 'dist', 'index.html')));
+}
 
 app.use((error, _request, response, next) => {
   console.error('Request failed:', error.message);
@@ -1035,20 +1042,41 @@ app.use((error, _request, response, next) => {
   });
 });
 
-async function startServer() {
-  if (databasePool) {
-    await initializeDatabase();
-    console.log(`MySQL persistence enabled for database "${mysqlSettings.database}".`);
-  } else {
-    console.warn(`MySQL is not configured; using JSON persistence at ${dataFile}.`);
+let serverInitialization;
+
+export async function initializeServer() {
+  if (!serverInitialization) {
+    serverInitialization = (async () => {
+      if (process.env.VERCEL && !databasePool) {
+        throw new Error('Persistent MySQL storage must be configured for Vercel deployments.');
+      }
+      if (process.env.VERCEL && !process.env.SESSION_SECRET) {
+        throw new Error('SESSION_SECRET must be configured for Vercel deployments.');
+      }
+      if (databasePool) {
+        await initializeDatabase();
+        console.log(`MySQL persistence enabled for database "${mysqlSettings.database}".`);
+      } else {
+        console.warn(`MySQL is not configured; using JSON persistence at ${dataFile}.`);
+      }
+    })();
   }
+  await serverInitialization;
+}
+
+async function startServer() {
+  await initializeServer();
   app.listen(port, () => {
     console.log(`Solara Cove server listening on port ${port} (${adminPasswordHash ? 'admin login enabled' : 'admin login not configured'})`);
   });
 }
 
-startServer().catch(async (error) => {
-  console.error('Solara Cove server startup failed:', error.message);
-  if (databasePool) await databasePool.end();
-  process.exitCode = 1;
-});
+export { app };
+
+if (!process.env.VERCEL && process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  startServer().catch(async (error) => {
+    console.error('Solara Cove server startup failed:', error.message);
+    if (databasePool) await databasePool.end();
+    process.exitCode = 1;
+  });
+}
