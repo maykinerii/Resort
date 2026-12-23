@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS bookings (
   payment_reference VARCHAR(100) NULL,
   payment_proof_id VARCHAR(40) NULL,
   status ENUM('pending', 'approved', 'rejected', 'cancelled') NOT NULL,
+  admin_note VARCHAR(500) NOT NULL DEFAULT '',
   created_at DATETIME(3) NOT NULL,
   updated_at DATETIME(3) NULL,
   CONSTRAINT fk_bookings_customer FOREIGN KEY (customer_id)
@@ -39,6 +40,21 @@ CREATE TABLE IF NOT EXISTS bookings (
   INDEX idx_bookings_stay_dates (stay, checkin, checkout),
   INDEX idx_bookings_customer (customer_id),
   INDEX idx_bookings_status (status)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS app_notifications (
+  id VARCHAR(24) PRIMARY KEY,
+  recipient_type ENUM('admin', 'customer') NOT NULL,
+  recipient_id VARCHAR(24) NULL,
+  kind VARCHAR(40) NOT NULL,
+  title VARCHAR(140) NOT NULL,
+  message VARCHAR(1000) NOT NULL,
+  note VARCHAR(500) NOT NULL DEFAULT '',
+  booking_reference VARCHAR(32) NULL,
+  created_at DATETIME(3) NOT NULL,
+  read_at DATETIME(3) NULL,
+  INDEX idx_notifications_recipient (recipient_type, recipient_id, created_at),
+  INDEX idx_notifications_unread (recipient_type, recipient_id, read_at)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS reservations (

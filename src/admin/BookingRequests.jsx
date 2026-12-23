@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { apiRequest } from '../api.js';
-import { checkinTime, checkoutTime, formatBookingDate } from '../bookingTimes.js';
+import { checkinTime, checkoutTime, formatBookingDate, formatBookingDateTime } from '../bookingTimes.js';
 import AdminAvailabilityCalendar from './AdminAvailabilityCalendar.jsx';
 
 const formatPhp = (amount) => new Intl.NumberFormat('en-PH', {
@@ -22,6 +22,8 @@ export default function BookingRequests({
 }) {
   const [editingBookingId, setEditingBookingId] = useState('');
   const [editForm, setEditForm] = useState({ stay: '', checkin: '', checkout: '' });
+  const [editNote, setEditNote] = useState('');
+  const [bookingNotes, setBookingNotes] = useState({});
   const [editCalendarMonth, setEditCalendarMonth] = useState(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
@@ -35,6 +37,7 @@ export default function BookingRequests({
   function startEditing(item) {
     setEditingBookingId(item.id);
     setEditForm({ stay: item.stay, checkin: item.checkin, checkout: item.checkout });
+    setEditNote('');
     const [year, month] = item.checkin.split('-').map(Number);
     setEditCalendarMonth(new Date(year, month - 1, 1));
   }
@@ -50,9 +53,9 @@ export default function BookingRequests({
     const result = await perform(
       () => apiRequest(`/api/admin/bookings/${item.id}`, {
         method: 'PATCH',
-        body: JSON.stringify(editForm),
+        body: JSON.stringify({ ...editForm, note: editNote }),
       }),
-      'Booking details updated.',
+      'Booking details updated and the guest was notified.',
     );
     if (result) setEditingBookingId('');
   }
@@ -62,9 +65,9 @@ export default function BookingRequests({
     perform(
       () => apiRequest(`/api/admin/bookings/${item.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: 'cancelled' }),
+        body: JSON.stringify({ status: 'cancelled', note: bookingNotes[item.id] || '' }),
       }),
-      'Booking cancelled and dates released.',
+      'Booking cancelled and dates released. The guest was notified.',
     );
   }
 
@@ -100,13 +103,23 @@ export default function BookingRequests({
       {filteredBookings.map((item) => <article className="admin-booking" key={item.id}>
         <div className="admin-booking-details">
           <div className="admin-booking-title"><strong>{item.name}</strong><span className={`booking-status status-${item.status}`}>{item.status}</span></div>
-          <span>{item.stay} · Check-in {formatBookingDate(item.checkin)} at {checkinTime} · Check-out {formatBookingDate(item.checkout)} by {checkoutTime} · {item.guests} {item.guests === 1 ? 'guest' : 'guests'}</span>
-          <span>{item.email} · {item.phone}</span>
-          <span>{item.customerId ? 'Guest account' : 'Guest booking'} · Ref {item.reference}</span>
+          <div className="admin-booking-facts">
+            <span><strong>Stay:</strong> {item.stay}</span>
+            <span><strong>Check-in:</strong> {formatBookingDate(item.checkin)} at {checkinTime}</span>
+            <span><strong>Check-out:</strong> {formatBookingDate(item.checkout)} by {checkoutTime}</span>
+            <span><strong>Guests:</strong> {item.guests}</span>
+            <span><strong>Contact:</strong> {item.email} · {item.phone}</span>
+            <span><strong>Booking:</strong> {item.customerId ? 'Guest account' : 'Guest booking'} · Ref {item.reference}</span>
+          </div>
+          <div className="admin-booking-timestamps">
+            {item.createdAt && <span><strong>Requested:</strong> <time dateTime={item.createdAt}>{formatBookingDateTime(item.createdAt)}</time></span>}
+            {item.updatedAt && Date.parse(item.updatedAt) > Date.parse(item.createdAt) && <span><strong>Last updated:</strong> <time dateTime={item.updatedAt}>{formatBookingDateTime(item.updatedAt)}</time></span>}
+          </div>
+          {item.adminNote && <span className="admin-booking-note-summary"><strong>Latest resort feedback:</strong> {item.adminNote}</span>}
           <strong className="admin-estimate">{Number.isFinite(item.estimatedTotalPhp) ? `${formatPhp(item.estimatedTotalPhp)} estimated` : 'No estimate available'}</strong>
           {item.paymentMethod
-            ? <span>Payment submitted via {item.paymentMethod} · transaction reference {item.paymentReference} · verify before approval</span>
-            : <span>Admin-created booking · no online payment recorded</span>}
+            ? <span className="admin-booking-payment"><strong>Payment:</strong> {item.paymentMethod} · transaction reference {item.paymentReference} · verify before approval</span>
+            : <span className="admin-booking-payment">Admin-created booking · no online payment recorded</span>}
           {item.paymentProofId && <a
             className="admin-payment-proof"
             href={`/api/admin/payment-proofs/${encodeURIComponent(item.paymentProofId)}`}
@@ -139,24 +152,31 @@ export default function BookingRequests({
             />
           </div>
           <p>Check-in is {checkinTime}; check-out is by {checkoutTime}. Date changes are sent to the guest using configured notifications.</p>
+          <label>Reason or note for the guest<textarea required minLength="2" maxLength="500" rows="3" value={editNote} onChange={(event) => setEditNote(event.target.value)} placeholder="Explain why the dates or villa are changing." /></label>
           <div className="admin-actions">
-            <button className="button button-dark" type="submit" disabled={busy || !villas.length || !editForm.checkin || !editForm.checkout}>Save changes</button>
+            <button className="button button-dark" type="submit" disabled={busy || !villas.length || !editForm.checkin || !editForm.checkout || editNote.trim().length < 2}>Save changes</button>
             <button className="button button-outline" type="button" disabled={busy} onClick={() => setEditingBookingId('')}>Cancel edit</button>
           </div>
         </form>}
         {['pending', 'approved'].includes(item.status) && <div className="admin-actions">
+          <label className="admin-booking-note-field">Reason or note for the guest <span className="optional">(required to decline or cancel)</span>
+            <textarea maxLength="500" rows="2" value={bookingNotes[item.id] || ''} onChange={(event) => setBookingNotes({
+              ...bookingNotes,
+              [item.id]: event.target.value,
+            })} placeholder="Add context for the guest…" />
+          </label>
           {item.status === 'pending' && <>
             <button className="button button-dark" type="button" disabled={busy} onClick={() => perform(
-              () => apiRequest(`/api/admin/bookings/${item.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'approved' }) }),
-              'Booking approved.',
+              () => apiRequest(`/api/admin/bookings/${item.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'approved', note: bookingNotes[item.id] || '' }) }),
+              'Booking approved and the guest was notified.',
             )}>Approve</button>
-            <button className="button button-outline" type="button" disabled={busy} onClick={() => perform(
-              () => apiRequest(`/api/admin/bookings/${item.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'rejected' }) }),
-              'Booking declined.',
+            <button className="button button-outline" type="button" disabled={busy || (bookingNotes[item.id] || '').trim().length < 2} onClick={() => perform(
+              () => apiRequest(`/api/admin/bookings/${item.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'rejected', note: bookingNotes[item.id] || '' }) }),
+              'Booking declined and the guest was notified.',
             )}>Decline</button>
           </>}
           <button className="button button-outline" type="button" disabled={busy} onClick={() => startEditing(item)}>Change villa/dates</button>
-          <button className="button button-danger" type="button" disabled={busy} onClick={() => cancelBooking(item)}>Cancel booking</button>
+          <button className="button button-danger" type="button" disabled={busy || (bookingNotes[item.id] || '').trim().length < 2} onClick={() => cancelBooking(item)}>Cancel booking</button>
         </div>}
       </article>)}
     </div>

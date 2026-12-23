@@ -7,6 +7,7 @@ import PaymentMethods from './admin/PaymentMethods.jsx';
 import UpdatePhotoInput from './admin/UpdatePhotoInput.jsx';
 import VillaCollection from './admin/VillaCollection.jsx';
 import AuthPanel from './auth/AuthPanel.jsx';
+import NotificationCenter from './components/NotificationCenter.jsx';
 import { defaultVillas, villasFromResponse } from './stays.js';
 
 export default function AdminPage() {
@@ -151,6 +152,7 @@ export default function AdminPage() {
   return <div className="admin-page">
     <header className="admin-site-header">
       <a className="brand" href="/admin" aria-label="Island dashboard"><span className="brand-mark">S</span><span>SOLARA <i>COVE</i></span></a>
+      {isAdmin && <NotificationCenter endpoint="/api/admin/notifications" className="admin-notification-center" />}
       {isAdmin && <button className="button button-outline admin-signout" type="button" onClick={logout}>Sign out</button>}
     </header>
     <main className="admin-main">

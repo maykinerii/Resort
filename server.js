@@ -117,7 +117,15 @@ const initialUpdates = [
 
 function readStore() {
   if (!existsSync(dataFile)) {
-    return { updates: initialUpdates, bookings: [], reservations: [], customers: [], villas: structuredClone(defaultVillas), paymentMethods: [] };
+    return {
+      updates: initialUpdates,
+      bookings: [],
+      reservations: [],
+      customers: [],
+      villas: structuredClone(defaultVillas),
+      paymentMethods: [],
+      notifications: [],
+    };
   }
   const parsed = JSON.parse(readFileSync(dataFile, 'utf8'));
   if (!parsed || !Array.isArray(parsed.updates) || !Array.isArray(parsed.bookings) || !Array.isArray(parsed.reservations)) {
@@ -125,6 +133,7 @@ function readStore() {
   }
   if (!Array.isArray(parsed.customers)) parsed.customers = [];
   if (!Array.isArray(parsed.paymentMethods)) parsed.paymentMethods = [];
+  if (!Array.isArray(parsed.notifications)) parsed.notifications = [];
   for (const update of parsed.updates) {
     if (!Array.isArray(update.images)) update.images = update.image ? [update.image] : [];
   }
@@ -137,6 +146,7 @@ function readStore() {
     }));
   }
   for (const booking of parsed.bookings) {
+    if (typeof booking.adminNote !== 'string') booking.adminNote = '';
     const villa = parsed.villas.find((item) => item.name === booking?.stay);
     if (booking && typeof booking === 'object' && !Number.isFinite(booking.estimatedTotalPhp) && villa &&
         validDate(booking.checkin) && validDate(booking.checkout) && dateNights(booking.checkin, booking.checkout) > 0) {
@@ -195,6 +205,7 @@ async function persistSnapshotToDatabase(snapshot, existingConnection = null) {
   const connection = existingConnection || await databasePool.getConnection();
   try {
     await connection.beginTransaction();
+    await connection.query('DELETE FROM app_notifications');
     await connection.query('DELETE FROM bookings');
     await connection.query('DELETE FROM reservations');
     await connection.query('DELETE FROM website_updates');
@@ -258,15 +269,34 @@ async function persistSnapshotToDatabase(snapshot, existingConnection = null) {
         `INSERT INTO bookings
           (id, reference, customer_id, name, email, phone, stay, checkin, checkout, guests,
            nightly_rate_php, estimated_total_php, payment_method, payment_reference, payment_proof_id,
-           status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           status, admin_note, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           booking.id, booking.reference, booking.customerId || null, booking.name, booking.email, booking.phone,
           booking.stay, booking.checkin, booking.checkout, booking.guests,
           nightlyRatePhp, estimatedTotalPhp, booking.paymentMethod || null, booking.paymentReference || null,
           booking.paymentProofId || null,
-          booking.status, mysqlDateTime(booking.createdAt),
+          booking.status, booking.adminNote || '', mysqlDateTime(booking.createdAt),
           booking.updatedAt ? mysqlDateTime(booking.updatedAt) : null,
+        ],
+      );
+    }
+    for (const notification of snapshot.notifications || []) {
+      await connection.execute(
+        `INSERT INTO app_notifications
+          (id, recipient_type, recipient_id, kind, title, message, note, booking_reference, created_at, read_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          notification.id,
+          notification.recipientType,
+          notification.recipientId || null,
+          notification.kind,
+          notification.title,
+          notification.message,
+          notification.note || '',
+          notification.bookingReference || null,
+          mysqlDateTime(notification.createdAt),
+          notification.readAt ? mysqlDateTime(notification.readAt) : null,
         ],
       );
     }
@@ -292,6 +322,10 @@ async function loadStoreFromDatabase(connection) {
   );
   const [paymentMethods] = await connection.query(
     'SELECT id, name, account_name, account_number, qr_image FROM payment_methods ORDER BY position',
+  );
+  const [notifications] = await connection.query(
+    `SELECT id, recipient_type, recipient_id, kind, title, message, note, booking_reference, created_at, read_at
+     FROM app_notifications ORDER BY created_at DESC`,
   );
   const legacyRates = Object.fromEntries(prices.map((price) => [price.stay, Number(price.nightly_rate_php)]));
   return {
@@ -321,6 +355,7 @@ async function loadStoreFromDatabase(connection) {
       paymentReference: booking.payment_reference || '',
       paymentProofId: booking.payment_proof_id || '',
       status: booking.status,
+      adminNote: booking.admin_note || '',
       createdAt: isoDateTime(booking.created_at),
       ...(booking.updated_at ? { updatedAt: isoDateTime(booking.updated_at) } : {}),
     })),
@@ -360,6 +395,18 @@ async function loadStoreFromDatabase(connection) {
       accountName: method.account_name,
       accountNumber: method.account_number,
       qrImage: method.qr_image,
+    })),
+    notifications: notifications.map((notification) => ({
+      id: notification.id,
+      recipientType: notification.recipient_type,
+      recipientId: notification.recipient_id,
+      kind: notification.kind,
+      title: notification.title,
+      message: notification.message,
+      note: notification.note || '',
+      bookingReference: notification.booking_reference || '',
+      createdAt: isoDateTime(notification.created_at),
+      readAt: notification.read_at ? isoDateTime(notification.read_at) : null,
     })),
   };
 }
@@ -411,12 +458,49 @@ async function initializeDatabase() {
     if (bookingStatusColumn.length > 0 && !String(bookingStatusColumn[0].Type).includes('cancelled')) {
       await connection.query("ALTER TABLE bookings MODIFY status ENUM('pending', 'approved', 'rejected', 'cancelled') NOT NULL");
     }
+    const [bookingAdminNoteColumn] = await connection.query("SHOW COLUMNS FROM bookings LIKE 'admin_note'");
+    if (bookingAdminNoteColumn.length === 0) {
+      await connection.query("ALTER TABLE bookings ADD COLUMN admin_note VARCHAR(500) NOT NULL DEFAULT '' AFTER status");
+    }
     await connection.query(
       `CREATE TABLE IF NOT EXISTS app_migrations (
         migration_key VARCHAR(100) PRIMARY KEY,
         applied_at DATETIME(3) NOT NULL
       ) ENGINE=InnoDB`,
     );
+    await connection.query(
+      `CREATE TABLE IF NOT EXISTS app_notifications (
+        id VARCHAR(24) PRIMARY KEY,
+        recipient_type ENUM('admin', 'customer') NOT NULL,
+        recipient_id VARCHAR(24) NULL,
+        kind VARCHAR(40) NOT NULL,
+        title VARCHAR(140) NOT NULL,
+        message VARCHAR(1000) NOT NULL,
+        note VARCHAR(500) NOT NULL DEFAULT '',
+        booking_reference VARCHAR(32) NULL,
+        created_at DATETIME(3) NOT NULL,
+        read_at DATETIME(3) NULL,
+        INDEX idx_notifications_recipient (recipient_type, recipient_id, created_at),
+        INDEX idx_notifications_unread (recipient_type, recipient_id, read_at)
+      ) ENGINE=InnoDB`,
+    );
+    const [notificationColumns] = await connection.query('SHOW COLUMNS FROM app_notifications');
+    const existingNotificationColumns = new Set(notificationColumns.map((column) => column.Field));
+    const notificationColumnMigrations = [
+      ['recipient_type', "ENUM('admin', 'customer') NOT NULL DEFAULT 'customer'"],
+      ['recipient_id', 'VARCHAR(24) NULL'],
+      ['kind', "VARCHAR(40) NOT NULL DEFAULT 'legacy'"],
+      ['title', "VARCHAR(140) NOT NULL DEFAULT 'Notification'"],
+      ['message', "VARCHAR(1000) NOT NULL DEFAULT ''"],
+      ['note', "VARCHAR(500) NOT NULL DEFAULT ''"],
+      ['booking_reference', 'VARCHAR(32) NULL'],
+      ['created_at', 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)'],
+      ['read_at', 'DATETIME(3) NULL'],
+    ];
+    for (const [columnName, columnDefinition] of notificationColumnMigrations) {
+      if (existingNotificationColumns.has(columnName)) continue;
+      await connection.query(`ALTER TABLE app_notifications ADD COLUMN ${columnName} ${columnDefinition}`);
+    }
     const [updateDetailColumn] = await connection.query("SHOW COLUMNS FROM website_updates LIKE 'details'");
     if (updateDetailColumn.length === 0) {
       await connection.query(
@@ -702,9 +786,66 @@ function makeBookingRecord(details, { customerId = null, status = 'pending' } = 
     paymentReference: details.paymentReference || '',
     paymentProofId: details.paymentProofId || '',
     status,
+    adminNote: '',
     createdAt,
     updatedAt: status === 'approved' ? createdAt : null,
   };
+}
+
+function addNotification(targetStore, {
+  recipientType,
+  recipientId = null,
+  kind,
+  title,
+  message,
+  note = '',
+  bookingReference = '',
+}) {
+  const notification = {
+    id: randomBytes(12).toString('hex'),
+    recipientType,
+    recipientId,
+    kind,
+    title,
+    message,
+    note,
+    bookingReference,
+    createdAt: new Date().toISOString(),
+    readAt: null,
+  };
+  targetStore.notifications.unshift(notification);
+  return notification;
+}
+
+function notifyRegisteredGuests(targetStore, notification) {
+  for (const customer of targetStore.customers) {
+    addNotification(targetStore, {
+      ...notification,
+      recipientType: 'customer',
+      recipientId: customer.id,
+    });
+  }
+}
+
+function addBookingNotification(targetStore, booking, action, note) {
+  if (!booking.customerId) return;
+  const actionDetails = {
+    approved: ['booking_approved', 'Booking approved', 'Your booking request has been approved.'],
+    rejected: ['booking_declined', 'Booking declined', 'Your booking request was declined.'],
+    cancelled: ['booking_cancelled', 'Booking cancelled', 'Your booking has been cancelled.'],
+    modified: ['booking_changed', 'Booking changed', 'The resort changed your booking details.'],
+  }[action];
+  if (!actionDetails) return;
+  const [kind, title, summary] = actionDetails;
+  addNotification(targetStore, {
+    recipientType: 'customer',
+    recipientId: booking.customerId,
+    kind,
+    title,
+    message: `${summary} ${booking.stay}, check-in ${booking.checkin}, check-out ${booking.checkout}. Reference ${booking.reference}.`,
+    note,
+    bookingReference: booking.reference,
+  });
 }
 
 async function notifyGuest(booking, outcome) {
@@ -918,6 +1059,13 @@ app.post('/api/bookings', async (request, response) => {
       return { persist: false, error: 'Those dates are no longer available. Please choose another date range.' };
     }
     nextStore.bookings.push(booking);
+    addNotification(nextStore, {
+      recipientType: 'admin',
+      kind: 'booking_request',
+      title: 'New booking request',
+      message: `${booking.name} requested ${booking.stay}, ${booking.checkin} to ${booking.checkout}. Reference ${booking.reference}.`,
+      bookingReference: booking.reference,
+    });
     return { booking };
   });
   if (result.error) return response.status(409).json({ error: result.error });
@@ -1022,8 +1170,81 @@ app.get('/api/customer/bookings', requireCustomer, (request, response) => {
   response.json({ bookings });
 });
 
+app.get('/api/customer/notifications', requireCustomer, (request, response) => {
+  const notifications = store.notifications
+    .filter((item) => item.recipientType === 'customer' && item.recipientId === request.customerSession.userId)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  response.json({
+    notifications: notifications.slice(0, 100),
+    unreadCount: notifications.filter((item) => !item.readAt).length,
+  });
+});
+
+app.patch('/api/customer/notifications/read-all', requireCustomer, async (request, response) => {
+  await transactStore((nextStore) => {
+    const readAt = new Date().toISOString();
+    for (const notification of nextStore.notifications) {
+      if (notification.recipientType === 'customer' &&
+          notification.recipientId === request.customerSession.userId && !notification.readAt) {
+        notification.readAt = readAt;
+      }
+    }
+    return { read: true };
+  });
+  response.json({ read: true });
+});
+
+app.patch('/api/customer/notifications/:id', requireCustomer, async (request, response) => {
+  if (request.body?.read !== true) return response.status(400).json({ error: 'Mark the notification as read to continue.' });
+  const result = await transactStore((nextStore) => {
+    const notification = nextStore.notifications.find((item) =>
+      item.id === request.params.id &&
+      item.recipientType === 'customer' &&
+      item.recipientId === request.customerSession.userId);
+    if (!notification) return { persist: false, error: 'Notification not found.' };
+    notification.readAt ||= new Date().toISOString();
+    return { notification };
+  });
+  if (result.error) return response.status(404).json({ error: result.error });
+  response.json({ notification: result.notification });
+});
+
 app.get('/api/admin/session', (request, response) => {
   response.json({ authenticated: validSession(request, adminCookieName, 'admin'), notifications: { email: emailConfigured, sms: smsConfigured } });
+});
+
+app.get('/api/admin/notifications', requireAdmin, (request, response) => {
+  const notifications = store.notifications
+    .filter((item) => item.recipientType === 'admin')
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  response.json({
+    notifications: notifications.slice(0, 100),
+    unreadCount: notifications.filter((item) => !item.readAt).length,
+  });
+});
+
+app.patch('/api/admin/notifications/read-all', requireAdmin, async (request, response) => {
+  await transactStore((nextStore) => {
+    const readAt = new Date().toISOString();
+    for (const notification of nextStore.notifications) {
+      if (notification.recipientType === 'admin' && !notification.readAt) notification.readAt = readAt;
+    }
+    return { read: true };
+  });
+  response.json({ read: true });
+});
+
+app.patch('/api/admin/notifications/:id', requireAdmin, async (request, response) => {
+  if (request.body?.read !== true) return response.status(400).json({ error: 'Mark the notification as read to continue.' });
+  const result = await transactStore((nextStore) => {
+    const notification = nextStore.notifications.find((item) =>
+      item.id === request.params.id && item.recipientType === 'admin');
+    if (!notification) return { persist: false, error: 'Notification not found.' };
+    notification.readAt ||= new Date().toISOString();
+    return { notification };
+  });
+  if (result.error) return response.status(404).json({ error: result.error });
+  response.json({ notification: result.notification });
 });
 
 app.post('/api/admin/login', (request, response) => {
@@ -1090,7 +1311,14 @@ app.post('/api/admin/bookings/manual', requireAdmin, async (request, response) =
 });
 
 app.patch('/api/admin/bookings/:id', requireAdmin, async (request, response) => {
-  const { status, stay, checkin, checkout } = request.body ?? {};
+  const { status, stay, checkin, checkout, note = '' } = request.body ?? {};
+  if (typeof note !== 'string' || note.length > 500) {
+    return response.status(400).json({ error: 'Add a reason or note of 500 characters or fewer.' });
+  }
+  const adminNote = note.trim();
+  if ((status === undefined || ['rejected', 'cancelled'].includes(status)) && !adminNote) {
+    return response.status(400).json({ error: 'Add a reason for changing, declining, or cancelling this booking.' });
+  }
   if (status === undefined) {
     if (!validBookingDates({ stay, checkin, checkout })) {
       return response.status(400).json({ error: 'Choose a valid villa and date range of 1 to 30 nights.' });
@@ -1116,9 +1344,11 @@ app.patch('/api/admin/bookings/:id', requireAdmin, async (request, response) => 
         checkout,
         nightlyRatePhp: villa.nightlyRatePhp,
         estimatedTotalPhp: villa.nightlyRatePhp * dateNights(checkin, checkout),
+        adminNote,
         updatedAt: new Date().toISOString(),
       };
       nextStore.bookings[index] = updatedBooking;
+      addBookingNotification(nextStore, updatedBooking, 'modified', adminNote);
       return { booking: updatedBooking };
     });
     if (result.error) return response.status(result.error.status).json({ error: result.error.message });
@@ -1138,8 +1368,9 @@ app.patch('/api/admin/bookings/:id', requireAdmin, async (request, response) => 
     if (status === 'approved' && hasConflict(nextStore, booking.stay, booking.checkin, booking.checkout, booking.id)) {
       return { persist: false, error: { status: 409, message: 'These dates now conflict with another reservation. Resolve the calendar conflict before approving.' } };
     }
-    const updatedBooking = { ...booking, status, updatedAt: new Date().toISOString() };
+    const updatedBooking = { ...booking, status, adminNote, updatedAt: new Date().toISOString() };
     nextStore.bookings[index] = updatedBooking;
+    addBookingNotification(nextStore, updatedBooking, status, adminNote);
     return { booking: updatedBooking };
   });
   if (result.error) return response.status(result.error.status).json({ error: result.error.message });
@@ -1200,6 +1431,11 @@ app.post('/api/admin/updates', requireAdmin, async (request, response) => {
   };
   await transactStore((nextStore) => {
     nextStore.updates.unshift(update);
+    notifyRegisteredGuests(nextStore, {
+      kind: 'resort_update',
+      title: 'New resort update',
+      message: `The resort shared a new post: ${update.title}.`,
+    });
     return { update };
   });
   response.status(201).json({ update: cleanUpdate(update) });
@@ -1244,6 +1480,11 @@ app.post('/api/admin/villas', requireAdmin, async (request, response) => {
     }
     const villa = { id: randomBytes(12).toString('hex'), ...villaInput };
     nextStore.villas.push(villa);
+    notifyRegisteredGuests(nextStore, {
+      kind: 'new_villa',
+      title: 'A new villa is available',
+      message: `${villa.name} has been added to the resort collection.`,
+    });
     return { villa };
   });
   if (result.error) return response.status(409).json({ error: result.error });

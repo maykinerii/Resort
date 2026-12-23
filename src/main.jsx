@@ -6,6 +6,7 @@ import BookingCalendar from './components/BookingCalendar.jsx';
 import ContentDialog from './components/ContentDialog.jsx';
 import Icon from './components/Icon.jsx';
 import ImageWithFallback from './components/ImageWithFallback.jsx';
+import NotificationCenter from './components/NotificationCenter.jsx';
 import { apiRequest } from './api.js';
 import { checkinTime, checkoutTime } from './bookingTimes.js';
 import { defaultVillas, villasFromResponse } from './stays.js';
@@ -159,10 +160,25 @@ function App() {
       setCustomerBookings([]);
       return;
     }
-    apiRequest('/api/customer/bookings')
-      .then((result) => setCustomerBookings(result.bookings))
-      .catch((error) => setNotice(error.message));
-  }, [customer]);
+    if (modal !== 'account') return;
+
+    let active = true;
+    const refreshCustomerBookings = () => {
+      apiRequest('/api/customer/bookings')
+        .then((result) => {
+          if (active) setCustomerBookings(result.bookings);
+        })
+        .catch((error) => {
+          if (active) setNotice(error.message);
+        });
+    };
+    refreshCustomerBookings();
+    window.addEventListener('focus', refreshCustomerBookings);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refreshCustomerBookings);
+    };
+  }, [customer, modal]);
 
   const nights = useMemo(() => {
     if (!booking.checkin || !booking.checkout) return 0;
@@ -325,6 +341,7 @@ function App() {
           <a href="#journal" onClick={() => setMenuOpen(false)}>Journal</a>
           <div className="header-account-group">
             {customer && <>
+              <NotificationCenter endpoint="/api/customer/notifications" className="guest-notification-center" />
               <button className="header-session-status guest-account account-identity" type="button" title={`Open ${customer.name}'s guest account`} onClick={() => { setMenuOpen(false); openAccount(); }}>{customer.name} (Guest)</button>
               <button className="header-account header-signout" type="button" onClick={() => { setMenuOpen(false); logoutCustomer(); }}>Sign out</button>
             </>}

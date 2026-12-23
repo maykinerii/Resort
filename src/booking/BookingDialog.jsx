@@ -3,7 +3,7 @@ import GuestProfileForm from '../account/GuestProfileForm.jsx';
 import AuthPanel from '../auth/AuthPanel.jsx';
 import Icon from '../components/Icon.jsx';
 import ImageWithFallback from '../components/ImageWithFallback.jsx';
-import { checkinTime, checkoutTime, formatBookingDate } from '../bookingTimes.js';
+import { checkinTime, checkoutTime, formatBookingDate, formatBookingDateTime } from '../bookingTimes.js';
 import PaymentProofInput from './PaymentProofInput.jsx';
 
 export default function BookingDialog({
@@ -43,6 +43,8 @@ export default function BookingDialog({
   }, [modal]);
 
   if (!modal) return null;
+
+  const sortedCustomerBookings = [...customerBookings].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   const formatPhp = (amount) => new Intl.NumberFormat('en-PH', {
     style: 'currency',
@@ -106,7 +108,30 @@ export default function BookingDialog({
             : <section aria-label="Booking history">
               <h3 className="account-bookings-title">Your booking requests</h3>
               <p className="demo-caption">For changes to your dates or villa, please contact the resort. Guest accounts cannot edit bookings.</p>
-              {customerBookings.length ? customerBookings.map((item) => <div className="account-booking-row" key={item.id}><strong>{item.stay}</strong><span>Check-in: {formatBookingDate(item.checkin)} at {checkinTime}</span><span>Check-out: {formatBookingDate(item.checkout)} by {checkoutTime} · {item.status}</span>{Number.isFinite(item.estimatedTotalPhp) && <span>{formatPhp(item.estimatedTotalPhp)} estimated</span>}</div>) : <p className="demo-caption">Your requests will show here once you book a stay.</p>}
+              {sortedCustomerBookings.length ? sortedCustomerBookings.map((item) => {
+                const hasResortUpdate = item.updatedAt && Date.parse(item.updatedAt) > Date.parse(item.createdAt);
+                const statusFeedback = {
+                  approved: 'Your booking request was approved.',
+                  rejected: 'Your booking request was declined.',
+                  cancelled: 'Your booking was cancelled.',
+                }[item.status];
+                return <article className="account-booking-row" key={item.id}>
+                  <div className="account-booking-heading">
+                    <strong>{item.stay}</strong>
+                    <span>Ref {item.reference}</span>
+                  </div>
+                  <span><strong>Check-in:</strong> {formatBookingDate(item.checkin)} at {checkinTime}</span>
+                  <span><strong>Check-out:</strong> {formatBookingDate(item.checkout)} by {checkoutTime}</span>
+                  <span><strong>Guests:</strong> {item.guests}</span>
+                  <span className="booking-status"><strong>Status:</strong> {item.status}</span>
+                  {Number.isFinite(item.estimatedTotalPhp) && <span className="booking-total"><strong>Estimated total:</strong> {formatPhp(item.estimatedTotalPhp)}</span>}
+                  {item.createdAt && <span className="booking-request-time"><strong>Request submitted:</strong> <time dateTime={item.createdAt}>{formatBookingDateTime(item.createdAt)}</time></span>}
+                  {hasResortUpdate && <span className="booking-update-time"><strong>Last resort update:</strong> <time dateTime={item.updatedAt}>{formatBookingDateTime(item.updatedAt)}</time></span>}
+                  {(item.adminNote || statusFeedback) && <span className="booking-admin-note">
+                    <strong>Resort feedback:</strong> {item.adminNote || statusFeedback}
+                  </span>}
+                </article>;
+              }) : <p className="demo-caption">Your requests will show here once you book a stay.</p>}
             </section>}
         </> : <AuthPanel
           initialRole="guest"

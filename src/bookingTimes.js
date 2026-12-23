@@ -9,3 +9,10 @@ export function formatBookingDate(value) {
     year: 'numeric',
   }).format(new Date(year, month - 1, day));
 }
+
+export function formatBookingDateTime(value) {
+  return new Intl.DateTimeFormat('en-PH', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(value));
+}
