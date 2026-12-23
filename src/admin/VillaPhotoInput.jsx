@@ -1,67 +1,100 @@
 import React, { useEffect, useState } from 'react';
-import ImageWithFallback from '../components/ImageWithFallback.jsx';
 
 const maxPhotoSize = 5 * 1024 * 1024;
+const maxPhotos = 10;
 const supportedPhotoTypes = ['image/jpeg', 'image/png', 'image/webp'];
 
-export default function VillaPhotoInput({ image, file, onFileChange, onRemove }) {
-  const [preview, setPreview] = useState('');
-  const [dragging, setDragging] = useState(false);
-  const [error, setError] = useState('');
+function PhotoPreview({ photo, index, selected, onSelect, onRemove }) {
+  const [preview, setPreview] = useState(photo.url || '');
 
   useEffect(() => {
-    if (!file) {
-      setPreview('');
+    if (!photo.file) {
+      setPreview(photo.url || '');
       return undefined;
     }
+    const previewUrl = URL.createObjectURL(photo.file);
+    setPreview(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [photo.file, photo.url]);
 
-    const objectUrl = URL.createObjectURL(file);
-    setPreview(objectUrl);
-    return () => URL.revokeObjectURL(objectUrl);
-  }, [file]);
+  return <article className="villa-photo-card">
+    <img src={preview} alt={`Villa photo ${index + 1}`} />
+    <label className="villa-photo-choice">
+      <input
+        type="radio"
+        name="villa-thumbnail"
+        checked={selected}
+        onChange={() => onSelect(index)}
+      />
+      <span>{selected ? 'Displayed on villa card' : 'Use on villa card'}</span>
+    </label>
+    <button className="text-button" type="button" onClick={() => onRemove(index)}>Remove photo</button>
+  </article>;
+}
 
-  function selectPhoto(nextFile) {
-    if (!nextFile) return;
-    if (!supportedPhotoTypes.includes(nextFile.type)) {
-      setError('Choose a JPG, PNG, or WebP image.');
+export default function VillaPhotoInput({ photos, thumbnailIndex, onPhotosChange, onThumbnailChange }) {
+  const [error, setError] = useState('');
+  const [dragging, setDragging] = useState(false);
+
+  function addPhotos(files) {
+    const selected = Array.from(files);
+    if (!selected.length) return;
+    if (photos.length + selected.length > maxPhotos) {
+      setError(`A villa can have up to ${maxPhotos} photos.`);
       return;
     }
-    if (nextFile.size > maxPhotoSize) {
-      setError('Choose an image smaller than 5 MB.');
+    if (selected.some((file) => !supportedPhotoTypes.includes(file.type))) {
+      setError('Choose JPG, PNG, or WebP photos only.');
+      return;
+    }
+    if (selected.some((file) => file.size > maxPhotoSize)) {
+      setError('Each photo must be 5 MB or smaller.');
       return;
     }
     setError('');
-    onFileChange(nextFile);
+    onPhotosChange([...photos, ...selected.map((file, index) => ({
+      id: `${Date.now()}-${index}-${file.name}`,
+      file,
+    }))]);
   }
 
-  function handleDrop(event) {
-    event.preventDefault();
-    setDragging(false);
-    selectPhoto(event.dataTransfer.files[0]);
+  function removePhoto(index) {
+    const remaining = photos.filter((_photo, photoIndex) => photoIndex !== index);
+    onPhotosChange(remaining);
+    if (index === thumbnailIndex) onThumbnailChange(Math.max(0, Math.min(index, remaining.length - 1)));
+    else if (index < thumbnailIndex) onThumbnailChange(thumbnailIndex - 1);
+    setError('');
   }
 
   return <div className="villa-photo-field">
-    <span className="villa-photo-label">Villa photo <span className="optional">(optional)</span></span>
+    <span className="villa-photo-label">Villa photos <span className="optional">(optional)</span></span>
     <label
-      className={`villa-photo-dropzone${dragging ? ' dragging' : ''}`}
+      className={`villa-photo-upload${dragging ? ' dragging' : ''}`}
       onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
       onDragLeave={() => setDragging(false)}
-      onDrop={handleDrop}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragging(false);
+        addPhotos(event.dataTransfer.files);
+      }}
     >
-      <input
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        onChange={(event) => {
-          selectPhoto(event.target.files[0]);
-          event.target.value = '';
-        }}
-      />
-      {preview || image
-        ? <ImageWithFallback className="villa-photo-preview" src={preview || image} alt="Villa photo preview" />
-        : <span className="villa-photo-placeholder">Drop a photo here, or choose a file</span>}
-      <span className="villa-photo-help">JPG, PNG, or WebP · up to 5 MB</span>
+      <input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => {
+        addPhotos(event.target.files);
+        event.target.value = '';
+      }} />
+      Add photos of the villa, rooms, and amenities
+      <span>JPG, PNG, or WebP · up to 5 MB each · maximum {maxPhotos} photos</span>
     </label>
     {error && <p className="villa-photo-error" role="alert">{error}</p>}
-    {(file || image) && <button className="text-button villa-photo-remove" type="button" onClick={() => { setError(''); onRemove(); }}>Remove photo</button>}
+    {photos.length > 0 && <div className="villa-photo-grid">
+      {photos.map((photo, index) => <PhotoPreview
+        key={photo.id || photo.url}
+        photo={photo}
+        index={index}
+        selected={thumbnailIndex === index}
+        onSelect={onThumbnailChange}
+        onRemove={removePhoto}
+      />)}
+    </div>}
   </div>;
 }

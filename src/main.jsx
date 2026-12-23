@@ -417,6 +417,7 @@ function App() {
                     <ImageWithFallback src={stay.image} alt={stay.name} />
                   </button>
                   {stay.tag && <span className="stay-tag">{stay.tag}</span>}
+                  {Array.isArray(stay.images) && stay.images.length > 1 && <span className="stay-photo-count">View {stay.images.length} photos</span>}
                   <button className={`saved-stay-toggle${favoriteStayIds.includes(stay.id) ? ' active' : ''}`} type="button" aria-label={`${favoriteStayIds.includes(stay.id) ? 'Remove' : 'Save'} ${stay.name} ${favoriteStayIds.includes(stay.id) ? 'from' : 'to'} saved stays`} aria-pressed={favoriteStayIds.includes(stay.id)} onClick={() => toggleFavoriteStay(stay.id)}>
                     <Icon name="heart" size={18} />
                   </button>

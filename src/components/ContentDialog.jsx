@@ -1,14 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import ImageWithFallback from './ImageWithFallback.jsx';
 
+function getItemImages(item) {
+  const images = Array.isArray(item.images) ? item.images.filter(Boolean) : [];
+  return images.length ? images : item.image ? [item.image] : [];
+}
+
 export default function ContentDialog({ selection, onClose, onBookStay }) {
   const [activeImage, setActiveImage] = useState('');
 
   useEffect(() => {
     if (!selection) return;
-    const images = Array.isArray(selection.item.images) && selection.item.images.length
-      ? selection.item.images
-      : selection.item.image ? [selection.item.image] : [];
+    const images = getItemImages(selection.item);
     setActiveImage(selection.item.image || images[0] || '');
   }, [selection]);
 
@@ -16,11 +19,7 @@ export default function ContentDialog({ selection, onClose, onBookStay }) {
 
   const isStay = selection.type === 'stay';
   const item = selection.item;
-  const images = isStay
-    ? [item.image].filter(Boolean)
-    : Array.isArray(item.images) && item.images.length
-      ? item.images
-      : item.image ? [item.image] : [];
+  const images = getItemImages(item);
 
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="booking-modal content-dialog" role="dialog" aria-modal="true" aria-labelledby="content-dialog-title">
@@ -29,12 +28,12 @@ export default function ContentDialog({ selection, onClose, onBookStay }) {
       <h2 id="content-dialog-title">{item.name || item.title}</h2>
       <div className="content-dialog-gallery">
         <ImageWithFallback className="content-dialog-image" src={activeImage || item.image} alt={isStay ? item.name : ''} />
-        {!isStay && images.length > 1 && <div className="content-dialog-thumbnails" aria-label="Update photos">
+        {images.length > 1 && <div className="content-dialog-thumbnails" aria-label={isStay ? 'Villa photos' : 'Update photos'}>
           {images.map((image, index) => <button
             className={activeImage === image ? 'active' : ''}
             key={`${image}-${index}`}
             type="button"
-            aria-label={`Show update photo ${index + 1}`}
+            aria-label={`Show ${isStay ? 'villa' : 'update'} photo ${index + 1}`}
             aria-pressed={activeImage === image}
             onClick={() => setActiveImage(image)}
           ><img src={image} alt="" /></button>)}

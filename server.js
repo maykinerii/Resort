@@ -145,6 +145,11 @@ function readStore() {
         : villa.nightlyRatePhp,
     }));
   }
+  for (const villa of parsed.villas) {
+    if (!Array.isArray(villa.images)) villa.images = villa.image ? [villa.image] : [];
+    else if (villa.image && !villa.images.includes(villa.image)) villa.images.unshift(villa.image);
+    if (!villa.image && villa.images[0]) villa.image = villa.images[0];
+  }
   for (const booking of parsed.bookings) {
     if (typeof booking.adminNote !== 'string') booking.adminNote = '';
     const villa = parsed.villas.find((item) => item.name === booking?.stay);
@@ -235,9 +240,10 @@ async function persistSnapshotToDatabase(snapshot, existingConnection = null) {
     }
     for (const [position, villa] of snapshot.villas.entries()) {
       await connection.execute(
-        `INSERT INTO villas (id, name, detail, nightly_rate_php, image, tag, position)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [villa.id, villa.name, villa.detail, villa.nightlyRatePhp, villa.image, villa.tag, position],
+        `INSERT INTO villas (id, name, detail, nightly_rate_php, image, images_json, tag, position)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [villa.id, villa.name, villa.detail, villa.nightlyRatePhp, villa.image,
+          JSON.stringify(villa.images || (villa.image ? [villa.image] : [])), villa.tag, position],
       );
       await connection.execute(
         'INSERT INTO villa_prices (stay, nightly_rate_php) VALUES (?, ?)',
@@ -318,7 +324,7 @@ async function loadStoreFromDatabase(connection) {
   );
   const [prices] = await connection.query('SELECT stay, nightly_rate_php FROM villa_prices');
   const [villas] = await connection.query(
-    'SELECT id, name, detail, nightly_rate_php, image, tag FROM villas ORDER BY position',
+    'SELECT id, name, detail, nightly_rate_php, image, images_json, tag FROM villas ORDER BY position',
   );
   const [paymentMethods] = await connection.query(
     'SELECT id, name, account_name, account_number, qr_image FROM payment_methods ORDER BY position',
@@ -383,6 +389,7 @@ async function loadStoreFromDatabase(connection) {
         detail: villa.detail,
         nightlyRatePhp: Number(villa.nightly_rate_php),
         image: villa.image,
+        images: villa.images_json ? JSON.parse(villa.images_json) : (villa.image ? [villa.image] : []),
         tag: villa.tag,
       }))
       : defaultVillas.map((villa) => ({
@@ -428,10 +435,15 @@ async function initializeDatabase() {
         detail VARCHAR(300) NOT NULL,
         nightly_rate_php INT UNSIGNED NOT NULL,
         image VARCHAR(1000) NOT NULL,
+        images_json TEXT NULL,
         tag VARCHAR(100) NOT NULL,
         position INT UNSIGNED NOT NULL DEFAULT 0
       ) ENGINE=InnoDB`,
     );
+    const [villaImagesColumn] = await connection.query("SHOW COLUMNS FROM villas LIKE 'images_json'");
+    if (villaImagesColumn.length === 0) {
+      await connection.query('ALTER TABLE villas ADD COLUMN images_json TEXT NULL AFTER image');
+    }
     await connection.query(
       `CREATE TABLE IF NOT EXISTS payment_methods (
         id VARCHAR(24) PRIMARY KEY,
@@ -539,9 +551,10 @@ async function initializeDatabase() {
     if (Number(existingVillas[0].count) === 0) {
       for (const [position, villa] of store.villas.entries()) {
         await connection.execute(
-          `INSERT INTO villas (id, name, detail, nightly_rate_php, image, tag, position)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [villa.id, villa.name, villa.detail, villa.nightlyRatePhp, villa.image, villa.tag, position],
+          `INSERT INTO villas (id, name, detail, nightly_rate_php, image, images_json, tag, position)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [villa.id, villa.name, villa.detail, villa.nightlyRatePhp, villa.image,
+            JSON.stringify(villa.images || (villa.image ? [villa.image] : [])), villa.tag, position],
         );
       }
     }
@@ -706,21 +719,30 @@ function validUpdateInput(body) {
   };
 }
 
-function validVillaInput(body, existingImage = '') {
-  const { name, detail = '', nightlyRatePhp, image = '', tag = '' } = body ?? {};
+function validVillaInput(body, existingImages = []) {
+  const { name, detail = '', nightlyRatePhp, image = '', images, tag = '' } = body ?? {};
   if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 100 ||
       typeof detail !== 'string' || detail.trim().length > 300 ||
       !Number.isSafeInteger(nightlyRatePhp) || nightlyRatePhp < 1 || nightlyRatePhp > 10000000 ||
       typeof image !== 'string' || image.length > 1000 ||
+      (images !== undefined && !Array.isArray(images)) ||
       typeof tag !== 'string' || tag.trim().length > 100) return null;
+  const photoList = Array.isArray(images) ? images : (image ? [image] : []);
+  if (photoList.length > 10) return null;
+  const existingPhotoUrls = new Set(existingImages);
+  const isValidPhoto = (photo) => typeof photo === 'string' && photo.length <= 1000 &&
+    (/^\/uploads\/[a-f0-9]{32}\.(?:jpg|png|webp)$/.test(photo.trim()) || existingPhotoUrls.has(photo.trim()));
+  if (!photoList.every(isValidPhoto)) return null;
+  const normalizedImages = photoList.map((photo) => photo.trim());
   const normalizedImage = image.trim();
-  if (normalizedImage && normalizedImage !== existingImage &&
-      !/^\/uploads\/[a-f0-9]{32}\.(?:jpg|png|webp)$/.test(normalizedImage)) return null;
+  const thumbnail = normalizedImage || normalizedImages[0] || '';
+  if (thumbnail && !normalizedImages.includes(thumbnail)) return null;
   return {
     name: name.trim(),
     detail: detail.trim(),
     nightlyRatePhp,
-    image: normalizedImage,
+    image: thumbnail,
+    images: normalizedImages,
     tag: tag.trim(),
   };
 }
@@ -1473,7 +1495,7 @@ app.delete('/api/admin/updates/:id', requireAdmin, async (request, response) => 
 
 app.post('/api/admin/villas', requireAdmin, async (request, response) => {
   const villaInput = validVillaInput(request.body);
-  if (!villaInput) return response.status(400).json({ error: 'Enter a villa name and valid nightly price.' });
+  if (!villaInput) return response.status(400).json({ error: 'Enter valid villa details and choose up to 10 valid photos.' });
   const result = await transactStore((nextStore) => {
     if (nextStore.villas.some((villa) => villa.name.toLocaleLowerCase() === villaInput.name.toLocaleLowerCase())) {
       return { persist: false, error: 'A villa with that name already exists.' };
@@ -1493,8 +1515,12 @@ app.post('/api/admin/villas', requireAdmin, async (request, response) => {
 
 app.put('/api/admin/villas/:id', requireAdmin, async (request, response) => {
   const existingVilla = store.villas.find((villa) => villa.id === request.params.id);
-  const villaInput = validVillaInput(request.body, existingVilla?.image);
-  if (!villaInput) return response.status(400).json({ error: 'Enter a villa name and valid nightly price.' });
+  const existingImages = [
+    ...(existingVilla?.images || []),
+    ...(existingVilla?.image ? [existingVilla.image] : []),
+  ];
+  const villaInput = validVillaInput(request.body, existingImages);
+  if (!villaInput) return response.status(400).json({ error: 'Enter valid villa details and choose up to 10 valid photos.' });
   const result = await transactStore((nextStore) => {
     const index = nextStore.villas.findIndex((villa) => villa.id === request.params.id);
     if (index < 0) return { persist: false, error: { status: 404, message: 'Villa not found.' } };

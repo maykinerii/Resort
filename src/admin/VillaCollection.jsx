@@ -3,7 +3,7 @@ import { apiRequest } from '../api.js';
 import ImageWithFallback from '../components/ImageWithFallback.jsx';
 import VillaPhotoInput from './VillaPhotoInput.jsx';
 
-const emptyVillaForm = { name: '', detail: '', nightlyRatePhp: '', image: '', tag: '' };
+const emptyVillaForm = { name: '', detail: '', nightlyRatePhp: '', tag: '' };
 const formatPhp = (amount) => new Intl.NumberFormat('en-PH', {
   style: 'currency',
   currency: 'PHP',
@@ -12,32 +12,39 @@ const formatPhp = (amount) => new Intl.NumberFormat('en-PH', {
 
 export default function VillaCollection({ villas, busy, perform }) {
   const [villaForm, setVillaForm] = useState(emptyVillaForm);
-  const [villaImageFile, setVillaImageFile] = useState(null);
+  const [villaPhotos, setVillaPhotos] = useState([]);
+  const [thumbnailIndex, setThumbnailIndex] = useState(0);
   const [editingVillaId, setEditingVillaId] = useState('');
 
   function resetForm() {
     setVillaForm(emptyVillaForm);
-    setVillaImageFile(null);
+    setVillaPhotos([]);
+    setThumbnailIndex(0);
     setEditingVillaId('');
   }
 
   async function submitVilla(event) {
     event.preventDefault();
     const result = await perform(async () => {
-      let image = villaForm.image;
-      if (villaImageFile) {
+      const images = await Promise.all(villaPhotos.map(async (photo) => {
+        if (!photo.file) return photo.url;
         const upload = await apiRequest('/api/admin/villas/image', {
           method: 'POST',
-          body: villaImageFile,
+          body: photo.file,
           headers: { 'Content-Type': 'application/octet-stream' },
         });
-        image = upload.image;
-      }
+        return upload.image;
+      }));
       return apiRequest(
         editingVillaId ? `/api/admin/villas/${editingVillaId}` : '/api/admin/villas',
         {
           method: editingVillaId ? 'PUT' : 'POST',
-          body: JSON.stringify({ ...villaForm, image, nightlyRatePhp: Number(villaForm.nightlyRatePhp) }),
+          body: JSON.stringify({
+            ...villaForm,
+            images,
+            image: images[thumbnailIndex] || images[0] || '',
+            nightlyRatePhp: Number(villaForm.nightlyRatePhp),
+          }),
         },
       );
     }, editingVillaId ? 'Villa details saved.' : 'Villa added to the collection.');
@@ -46,12 +53,16 @@ export default function VillaCollection({ villas, busy, perform }) {
 
   function editVilla(villa) {
     setEditingVillaId(villa.id);
-    setVillaImageFile(null);
+    const images = Array.isArray(villa.images) && villa.images.length
+      ? villa.images
+      : villa.image ? [villa.image] : [];
+    setVillaPhotos(images.map((url, index) => ({ id: `existing-${index}-${url}`, url })));
+    const selectedThumbnail = images.indexOf(villa.image);
+    setThumbnailIndex(selectedThumbnail >= 0 ? selectedThumbnail : 0);
     setVillaForm({
       name: villa.name,
       detail: villa.detail || '',
       nightlyRatePhp: villa.nightlyRatePhp,
-      image: villa.image || '',
       tag: villa.tag || '',
     });
     document.querySelector('#villa-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -77,10 +88,10 @@ export default function VillaCollection({ villas, busy, perform }) {
       <label>Short description <span className="optional">(optional)</span><input maxLength="300" value={villaForm.detail} onChange={(event) => setVillaForm({ ...villaForm, detail: event.target.value })} placeholder="What makes this stay special?" /></label>
       <label>Nightly rate · PHP<input required type="number" min="1" max="10000000" step="1" value={villaForm.nightlyRatePhp} onChange={(event) => setVillaForm({ ...villaForm, nightlyRatePhp: event.target.value })} placeholder="5000" /></label>
       <VillaPhotoInput
-        image={villaForm.image}
-        file={villaImageFile}
-        onFileChange={setVillaImageFile}
-        onRemove={() => { setVillaImageFile(null); setVillaForm({ ...villaForm, image: '' }); }}
+        photos={villaPhotos}
+        thumbnailIndex={thumbnailIndex}
+        onPhotosChange={setVillaPhotos}
+        onThumbnailChange={setThumbnailIndex}
       />
       <label>Small badge <span className="optional">(optional)</span><input maxLength="100" value={villaForm.tag} onChange={(event) => setVillaForm({ ...villaForm, tag: event.target.value })} placeholder="A little more private" /></label>
       <div className="admin-actions admin-villa-form-actions">
