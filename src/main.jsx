@@ -45,13 +45,23 @@ const formatPhp = (amount) => new Intl.NumberFormat('en-PH', {
   maximumFractionDigits: 0,
 }).format(amount);
 
-function loadFavoriteStayIds() {
+function loadLegacyFavoriteStayIds() {
   try {
     const savedIds = JSON.parse(window.localStorage.getItem('solara-favorite-stays') || '[]');
-    return Array.isArray(savedIds) ? savedIds.filter((id) => typeof id === 'string') : [];
+    return Array.isArray(savedIds)
+      ? [...new Set(savedIds.filter((id) => typeof id === 'string'))]
+      : [];
   } catch (error) {
-    console.error('Could not load saved villas:', error);
+    console.error('Could not migrate saved stays:', error);
     return [];
+  }
+}
+
+function removeLegacyFavoriteStayIds() {
+  try {
+    window.localStorage.removeItem('solara-favorite-stays');
+  } catch (error) {
+    console.error('Could not remove migrated saved stays:', error);
   }
 }
 
@@ -67,7 +77,9 @@ function App() {
   const [customerSessionState, setCustomerSessionState] = useState('checking');
   const [adminAuthenticated, setAdminAuthenticated] = useState(false);
   const [adminSessionState, setAdminSessionState] = useState('checking');
-  const [favoriteStayIds, setFavoriteStayIds] = useState(loadFavoriteStayIds);
+  const [favoriteStayIds, setFavoriteStayIds] = useState([]);
+  const [favoritesReady, setFavoritesReady] = useState(false);
+  const [favoritesBusy, setFavoritesBusy] = useState(false);
   const [showSavedStays, setShowSavedStays] = useState(false);
   const [customerBookings, setCustomerBookings] = useState([]);
   const [returnToBooking, setReturnToBooking] = useState(false);
@@ -145,6 +157,38 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (customerSessionState !== 'ready') return undefined;
+
+    let active = true;
+    async function loadFavorites() {
+      setFavoritesReady(false);
+      try {
+        const result = await apiRequest('/api/favorites');
+        const legacyIds = loadLegacyFavoriteStayIds();
+        const mergedIds = [...new Set([...result.stayIds, ...legacyIds])];
+        const favorites = mergedIds.length === result.stayIds.length
+          ? result
+          : await apiRequest('/api/favorites', {
+            method: 'PUT',
+            body: JSON.stringify({ stayIds: mergedIds }),
+          });
+        removeLegacyFavoriteStayIds();
+        if (active) {
+          setFavoriteStayIds(favorites.stayIds);
+          setFavoritesReady(true);
+        }
+      } catch (error) {
+        if (active) setNotice(error.message);
+      }
+    }
+
+    loadFavorites();
+    return () => {
+      active = false;
+    };
+  }, [customer?.id, customerSessionState]);
+
+  useEffect(() => {
     if (!booking.stay) {
       setAvailability([]);
       return;
@@ -192,16 +236,21 @@ function App() {
     ? stays.filter((stay) => favoriteStayIds.includes(stay.id))
     : stays;
 
-  function toggleFavoriteStay(stayId) {
+  async function toggleFavoriteStay(stayId) {
     const nextIds = favoriteStayIds.includes(stayId)
       ? favoriteStayIds.filter((id) => id !== stayId)
       : [...favoriteStayIds, stayId];
-    setFavoriteStayIds(nextIds);
+    setFavoritesBusy(true);
     try {
-      window.localStorage.setItem('solara-favorite-stays', JSON.stringify(nextIds));
+      const result = await apiRequest('/api/favorites', {
+        method: 'PUT',
+        body: JSON.stringify({ stayIds: nextIds }),
+      });
+      setFavoriteStayIds(result.stayIds);
     } catch (error) {
-      console.error('Could not save favorite villa:', error);
-      setNotice('Your favorite could not be saved on this device.');
+      setNotice(error.message);
+    } finally {
+      setFavoritesBusy(false);
     }
   }
 
@@ -408,7 +457,7 @@ function App() {
               <button className={`saved-stays-filter${showSavedStays ? ' active' : ''}`} type="button" aria-pressed={showSavedStays} onClick={() => setShowSavedStays((current) => !current)}>
                 <Icon name="heart" size={15} /> {showSavedStays ? 'Show all stays' : `Saved stays (${savedStayCount})`}
               </button>
-              <span>Save a stay to keep it close on this device.</span>
+              <span>Saved stays are stored in the database and added to your account when you sign in.</span>
             </div>
             <div className="stay-grid">
               {visibleStays.map((stay) => <article className="stay-card" key={stay.id}>
@@ -418,7 +467,7 @@ function App() {
                   </button>
                   {stay.tag && <span className="stay-tag">{stay.tag}</span>}
                   {Array.isArray(stay.images) && stay.images.length > 1 && <span className="stay-photo-count">View {stay.images.length} photos</span>}
-                  <button className={`saved-stay-toggle${favoriteStayIds.includes(stay.id) ? ' active' : ''}`} type="button" aria-label={`${favoriteStayIds.includes(stay.id) ? 'Remove' : 'Save'} ${stay.name} ${favoriteStayIds.includes(stay.id) ? 'from' : 'to'} saved stays`} aria-pressed={favoriteStayIds.includes(stay.id)} onClick={() => toggleFavoriteStay(stay.id)}>
+                  <button className={`saved-stay-toggle${favoriteStayIds.includes(stay.id) ? ' active' : ''}`} type="button" aria-label={`${favoriteStayIds.includes(stay.id) ? 'Remove' : 'Save'} ${stay.name} ${favoriteStayIds.includes(stay.id) ? 'from' : 'to'} saved stays`} aria-pressed={favoriteStayIds.includes(stay.id)} disabled={!favoritesReady || favoritesBusy} onClick={() => toggleFavoriteStay(stay.id)}>
                     <Icon name="heart" size={18} />
                   </button>
                 </div>

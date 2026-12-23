@@ -9,6 +9,13 @@ CREATE TABLE IF NOT EXISTS customers (
   INDEX idx_customers_created_at (created_at)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS favorite_stays (
+  owner_type ENUM('customer', 'visitor') NOT NULL,
+  owner_id VARCHAR(24) NOT NULL,
+  stay_id VARCHAR(24) NOT NULL,
+  PRIMARY KEY (owner_type, owner_id, stay_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS bookings (
   id VARCHAR(24) PRIMARY KEY,
   reference VARCHAR(32) NOT NULL UNIQUE,

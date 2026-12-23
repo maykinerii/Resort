@@ -84,7 +84,9 @@ const loginAttempts = new Map();
 const revokedSessions = new Map();
 const adminCookieName = 'solara_admin';
 const customerCookieName = 'solara_customer';
+const favoritesCookieName = 'solara_favorites';
 const cookieLifetime = 12 * 60 * 60 * 1000;
+const favoritesCookieLifetime = 365 * 24 * 60 * 60 * 1000;
 const checkinTime = '1:00 PM';
 const checkoutTime = '11:00 AM';
 const initialUpdates = [
@@ -415,6 +417,14 @@ async function initializeDatabase() {
   try {
     await connection.ping();
     await connection.query(
+      `CREATE TABLE IF NOT EXISTS favorite_stays (
+        owner_type ENUM('customer', 'visitor') NOT NULL,
+        owner_id VARCHAR(24) NOT NULL,
+        stay_id VARCHAR(24) NOT NULL,
+        PRIMARY KEY (owner_type, owner_id, stay_id)
+      ) ENGINE=InnoDB`,
+    );
+    await connection.query(
       `CREATE TABLE IF NOT EXISTS villa_prices (
         stay VARCHAR(100) PRIMARY KEY,
         nightly_rate_php INT UNSIGNED NOT NULL
@@ -595,8 +605,8 @@ function transactStore(mutator) {
   return operation;
 }
 
-function safeUser(user, userId = null) {
-  const expiry = Date.now() + cookieLifetime;
+function safeUser(user, userId = null, lifetime = cookieLifetime) {
+  const expiry = Date.now() + lifetime;
   const payload = Buffer.from(JSON.stringify({ user, userId, expiry, id: randomBytes(16).toString('hex') })).toString('base64url');
   const signature = createHmac('sha256', sessionSecret).update(payload).digest('base64url');
   return `${payload}.${signature}`;
@@ -654,12 +664,12 @@ function requireCustomer(request, response, next) {
   next();
 }
 
-function setSessionCookie(response, name, value) {
+function setSessionCookie(response, name, value, maxAge = cookieLifetime) {
   response.cookie(name, value, {
     httpOnly: true,
     sameSite: 'strict',
     secure: process.env.NODE_ENV === 'production',
-    maxAge: cookieLifetime,
+    maxAge,
     path: '/',
   });
 }
@@ -670,6 +680,83 @@ function clearSessionCookie(response, name) {
     sameSite: 'strict',
     secure: process.env.NODE_ENV === 'production',
     path: '/',
+  });
+}
+
+function getFavoriteOwner(request, response) {
+  const customerSession = getSession(request, customerCookieName, 'customer');
+  if (customerSession) return { ownerType: 'customer', ownerId: customerSession.userId };
+
+  const visitorSession = parseSession(request, favoritesCookieName, 'visitor');
+  if (visitorSession && typeof visitorSession.userId === 'string') {
+    return { ownerType: 'visitor', ownerId: visitorSession.userId };
+  }
+
+  const ownerId = randomBytes(12).toString('hex');
+  setSessionCookie(
+    response,
+    favoritesCookieName,
+    safeUser('visitor', ownerId, favoritesCookieLifetime),
+    favoritesCookieLifetime,
+  );
+  return { ownerType: 'visitor', ownerId };
+}
+
+let favoritesWriteQueue = Promise.resolve();
+
+function serializeFavoritesWrite(operation) {
+  const queuedOperation = favoritesWriteQueue.then(operation);
+  favoritesWriteQueue = queuedOperation.catch(() => {});
+  return queuedOperation;
+}
+
+function mergeVisitorFavorites(customerId, visitorId) {
+  return serializeFavoritesWrite(async () => {
+    const connection = await databasePool.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.execute(
+        `INSERT IGNORE INTO favorite_stays (owner_type, owner_id, stay_id)
+         SELECT 'customer', ?, stay_id FROM favorite_stays
+         WHERE owner_type = 'visitor' AND owner_id = ?`,
+        [customerId, visitorId],
+      );
+      await connection.execute(
+        "DELETE FROM favorite_stays WHERE owner_type = 'visitor' AND owner_id = ?",
+        [visitorId],
+      );
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  });
+}
+
+function saveFavoriteStays(ownerType, ownerId, stayIds) {
+  return serializeFavoritesWrite(async () => {
+    const connection = await databasePool.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.execute(
+        'DELETE FROM favorite_stays WHERE owner_type = ? AND owner_id = ?',
+        [ownerType, ownerId],
+      );
+      for (const stayId of stayIds) {
+        await connection.execute(
+          'INSERT INTO favorite_stays (owner_type, owner_id, stay_id) VALUES (?, ?, ?)',
+          [ownerType, ownerId, stayId],
+        );
+      }
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
   });
 }
 
@@ -1086,6 +1173,33 @@ app.get('/api/customer/session', (request, response) => {
   const session = getSession(request, customerCookieName, 'customer');
   const customer = session && store.customers.find((item) => item.id === session.userId);
   response.json({ authenticated: Boolean(customer), customer: customer ? publicCustomer(customer) : null });
+});
+
+app.get('/api/favorites', async (request, response) => {
+  const customerSession = getSession(request, customerCookieName, 'customer');
+  const visitorSession = parseSession(request, favoritesCookieName, 'visitor');
+  const owner = getFavoriteOwner(request, response);
+  if (customerSession && visitorSession && typeof visitorSession.userId === 'string') {
+    await mergeVisitorFavorites(customerSession.userId, visitorSession.userId);
+  }
+  const [favorites] = await databasePool.execute(
+    'SELECT stay_id FROM favorite_stays WHERE owner_type = ? AND owner_id = ?',
+    [owner.ownerType, owner.ownerId],
+  );
+  response.json({ stayIds: favorites.map((favorite) => favorite.stay_id) });
+});
+
+app.put('/api/favorites', async (request, response) => {
+  const requestedIds = request.body?.stayIds;
+  if (!Array.isArray(requestedIds) || requestedIds.length > 100 ||
+      !requestedIds.every((stayId) => typeof stayId === 'string' && stayId.length <= 24)) {
+    return response.status(400).json({ error: 'Choose valid stays to save.' });
+  }
+  const stayIds = [...new Set(requestedIds)]
+    .filter((stayId) => store.villas.some((villa) => villa.id === stayId));
+  const owner = getFavoriteOwner(request, response);
+  await saveFavoriteStays(owner.ownerType, owner.ownerId, stayIds);
+  response.json({ stayIds });
 });
 
 app.post('/api/customer/signup', async (request, response) => {

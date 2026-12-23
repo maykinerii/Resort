@@ -51,14 +51,14 @@ The app is designed for a single server instance because each write persists a c
 
 ## Database contents
 
-`database/schema.sql` defines `customers`, `bookings`, `app_notifications`, `reservations`, `website_updates`, `villa_prices`, `villas`, `payment_methods`, `admin_credentials`, and `app_migrations`. Guest passwords and admin credentials are stored as salted hashes. An existing `data/solara.json` file is imported once when the configured database is empty.
+`database/schema.sql` defines `customers`, `favorite_stays`, `bookings`, `app_notifications`, `reservations`, `website_updates`, `villa_prices`, `villas`, `payment_methods`, `admin_credentials`, and `app_migrations`. Guest passwords and admin credentials are stored as salted hashes. Saved stays are stored in MySQL; anonymous visitor favorites are associated with a signed HTTP-only cookie and merge into the guest account at sign-in. An existing `data/solara.json` file is imported once when the configured database is empty.
 
 ## Booking and admin
 
 - Guests can create an account to save contact details and view their requests, or book as a guest without logging in. Check-in is fixed at 1:00 PM and check-out by 11:00 AM; guests select dates only. Booking requests remain pending until an admin approves or declines them.
 - Admins can review requests, manage availability and reservations, edit villa/date details, manage journal posts and villas, and configure bank/e-wallet payment methods. The shared admin account uses the password set in `ADMIN_PASSWORD`.
 - Villas and journal posts support up to 10 uploaded JPG, PNG, or WebP photos (5 MB each), with selectable thumbnails and guest-facing galleries. Payment proof images are private and viewable only by admins. Payments are verified manually; there is no payment-gateway integration.
-- Guests can save favorite stays on their device. Calendar colors indicate available, admin-reserved, booked, and pending dates. Prices and totals are displayed in Philippine pesos.
+- Guests can save favorite stays, which are persisted in the configured MySQL-compatible database. Calendar colors indicate available, admin-reserved, booked, and pending dates. Prices and totals are displayed in Philippine pesos.
 - Configure at least one payment method before guests submit bookings. Admins must include a reason when declining/cancelling or changing a booking; signed-in guests can see admin feedback in their booking history and in-app notifications.
 
 ## Guest notifications
