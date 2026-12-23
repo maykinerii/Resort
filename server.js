@@ -3,7 +3,7 @@ import mysql from 'mysql2/promise';
 import nodemailer from 'nodemailer';
 import twilio from 'twilio';
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,8 +15,11 @@ if (existsSync(envFile)) process.loadEnvFile(envFile);
 const app = express();
 const port = Number(process.env.PORT || 3001);
 const dataFile = path.resolve(__dirname, process.env.DATA_FILE || './data/solara.json');
-const uploadsDirectory = path.join(__dirname, 'uploads');
-const paymentProofDirectory = path.join(path.dirname(dataFile), 'payment-proofs');
+const uploadsDirectory = path.resolve(__dirname, process.env.UPLOADS_DIR || './uploads');
+const paymentProofDirectory = path.resolve(
+  __dirname,
+  process.env.PAYMENT_PROOF_DIR || path.join(path.dirname(dataFile), 'payment-proofs'),
+);
 const mysqlSettings = {
   host: process.env.MYSQL_HOST,
   port: Number(process.env.MYSQL_PORT || 3306),
@@ -24,24 +27,17 @@ const mysqlSettings = {
   password: process.env.MYSQL_PASSWORD || '',
   database: process.env.MYSQL_DATABASE,
 };
-const allowPublicKeyRetrieval = process.env.MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL === 'true';
-const localMysqlHosts = ['localhost', '127.0.0.1', '::1'];
-if (allowPublicKeyRetrieval && !localMysqlHosts.includes(String(mysqlSettings.host).toLowerCase())) {
-  throw new Error('MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL is only permitted for a local MySQL host.');
+if (!mysqlSettings.host || !mysqlSettings.user || !mysqlSettings.database ||
+    process.env.MYSQL_PASSWORD === undefined ||
+    !Number.isInteger(mysqlSettings.port) || mysqlSettings.port < 1 || mysqlSettings.port > 65535) {
+  throw new Error('MySQL is required. Set MYSQL_HOST, MYSQL_USER, MYSQL_PASSWORD, and MYSQL_DATABASE; MYSQL_PORT defaults to 3306.');
 }
-const mysqlConfigPresent = ['MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_USER', 'MYSQL_PASSWORD', 'MYSQL_DATABASE']
-  .some((key) => process.env[key]);
-if (mysqlConfigPresent && (!mysqlSettings.host || !mysqlSettings.user || !mysqlSettings.database ||
-    !Number.isInteger(mysqlSettings.port) || mysqlSettings.port < 1 || mysqlSettings.port > 65535)) {
-  throw new Error('MySQL configuration is incomplete. Set MYSQL_HOST, MYSQL_PORT, MYSQL_USER, and MYSQL_DATABASE.');
-}
-const databasePool = mysqlConfigPresent ? mysql.createPool({
+const databasePool = mysql.createPool({
   ...mysqlSettings,
-  allowPublicKeyRetrieval,
   waitForConnections: true,
   connectionLimit: 5,
   dateStrings: true,
-}) : null;
+});
 const defaultVillas = [
   {
     id: 'garden-hideaway',
@@ -68,7 +64,10 @@ const defaultVillas = [
     tag: 'A little extra room',
   },
 ];
-const sessionSecret = process.env.SESSION_SECRET || randomBytes(32).toString('hex');
+const sessionSecret = process.env.SESSION_SECRET || (
+  process.env.NODE_ENV === 'production' ? '' : randomBytes(32).toString('hex')
+);
+if (!sessionSecret) throw new Error('SESSION_SECRET must be set when NODE_ENV=production.');
 const adminPassword = process.env.ADMIN_PASSWORD;
 let adminPasswordSalt = Buffer.from('solara-cove-admin-v1');
 let adminPasswordHash = adminPassword && adminPassword.length >= 12 ? scryptSync(adminPassword, adminPasswordSalt, 64) : null;
@@ -163,13 +162,6 @@ function readStore() {
 }
 
 let store = readStore();
-
-function saveStoreFile(snapshot) {
-  mkdirSync(path.dirname(dataFile), { recursive: true });
-  const temporaryFile = `${dataFile}.${process.pid}.tmp`;
-  writeFileSync(temporaryFile, JSON.stringify(snapshot, null, 2), { mode: 0o600 });
-  renameSync(temporaryFile, dataFile);
-}
 
 function validDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -595,8 +587,7 @@ function transactStore(mutator) {
     const nextStore = structuredClone(store);
     const result = mutator(nextStore);
     if (result?.persist === false) return result;
-    if (databasePool) await persistSnapshotToDatabase(nextStore);
-    else saveStoreFile(nextStore);
+    await persistSnapshotToDatabase(nextStore);
     store = nextStore;
     return result;
   });
@@ -997,9 +988,6 @@ app.delete('/api/admin/payment-methods/:id', requireAdmin, async (request, respo
 });
 
 app.post('/api/admin/villas/image', requireAdmin, express.raw({ type: 'application/octet-stream', limit: '5mb' }), (request, response) => {
-  if (process.env.VERCEL) {
-    return response.status(501).json({ error: 'Villa photo uploads require external object storage on Vercel.' });
-  }
   if (!Buffer.isBuffer(request.body) || request.body.length === 0) {
     return response.status(400).json({ error: 'Choose a villa photo to upload.' });
   }
@@ -1560,12 +1548,9 @@ app.use('/api', (_request, response) => {
   response.status(404).json({ error: 'API route not found.' });
 });
 
-app.use('/api', (_request, response) => response.status(404).json({ error: 'API endpoint not found.' }));
-if (!process.env.VERCEL) {
-  app.use('/uploads', express.static(uploadsDirectory, { maxAge: '1d', immutable: true }));
-  app.use(express.static(path.join(__dirname, 'dist')));
-  app.get(/.*/, (_request, response) => response.sendFile(path.join(__dirname, 'dist', 'index.html')));
-}
+app.use('/uploads', express.static(uploadsDirectory, { maxAge: '1d', immutable: true }));
+app.use(express.static(path.join(__dirname, 'dist')));
+app.get(/.*/, (_request, response) => response.sendFile(path.join(__dirname, 'dist', 'index.html')));
 
 app.use((error, _request, response, next) => {
   console.error('Request failed:', error.message);
@@ -1582,18 +1567,8 @@ let serverInitialization;
 export async function initializeServer() {
   if (!serverInitialization) {
     serverInitialization = (async () => {
-      if (process.env.VERCEL && !databasePool) {
-        throw new Error('Persistent MySQL storage must be configured for Vercel deployments.');
-      }
-      if (process.env.VERCEL && !process.env.SESSION_SECRET) {
-        throw new Error('SESSION_SECRET must be configured for Vercel deployments.');
-      }
-      if (databasePool) {
-        await initializeDatabase();
-        console.log(`MySQL persistence enabled for database "${mysqlSettings.database}".`);
-      } else {
-        console.warn(`MySQL is not configured; using JSON persistence at ${dataFile}.`);
-      }
+      await initializeDatabase();
+      console.log(`MySQL persistence enabled for database "${mysqlSettings.database}".`);
     })();
   }
   await serverInitialization;
@@ -1608,10 +1583,10 @@ async function startServer() {
 
 export { app };
 
-if (!process.env.VERCEL && process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   startServer().catch(async (error) => {
     console.error('Solara Cove server startup failed:', error.message);
-    if (databasePool) await databasePool.end();
+    await databasePool.end();
     process.exitCode = 1;
   });
 }

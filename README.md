@@ -1,58 +1,71 @@
 # Solara Cove
 
-A responsive resort website with a date-based booking request flow and an authenticated admin dashboard.
+A responsive resort website with a date-based booking request flow, guest notifications, and an authenticated admin dashboard.
 
-## Run locally
+## Requirements
 
-```sh
-npm install
-cp .env.example .env
-```
+- Node.js `20.19+` or `22.12+`
+- MySQL compatible with MySQL 8 (XAMPP's bundled MySQL/MariaDB is suitable)
+- A Hostinger plan that supports a persistent Node.js application for production. Static/PHP-only hosting cannot run this Express API.
 
-Set unique values for `ADMIN_PASSWORD`, `SESSION_SECRET`, `MYSQL_PASSWORD`, and `MYSQL_ROOT_PASSWORD` in `.env`. The Codespace database uses port 3307 to avoid colliding with other MySQL services. Start it and wait for its health check:
+## Run locally with XAMPP
 
-```sh
-docker compose up -d --wait mysql
-```
+1. Install Node.js and XAMPP. Start MySQL in the XAMPP Control Panel. Apache is only needed if you want to use phpMyAdmin.
+2. Create the database and tables:
+   - **phpMyAdmin:** create a database named `solara_cove` with `utf8mb4` collation, select it, then import `database/schema.sql`.
+   - **MySQL Workbench:** create and select the `solara_cove` schema, open `database/schema.sql`, and execute it.
+3. Install dependencies and create your local environment file:
 
-The first start creates the `solara_cove` database and its tables from `database/schema.sql`. MySQL data is kept in a named Docker volume across restarts. Then run the API and Vite in separate terminals:
+   ```sh
+   npm install
+   cp .env.example .env
+   ```
 
-```sh
-npm run server
-npm run dev
-```
+   On Windows PowerShell, use `Copy-Item .env.example .env` instead of `cp`.
+4. In `.env`, set a unique `ADMIN_PASSWORD` of at least 12 characters and a long, random `SESSION_SECRET`. The example assumes XAMPP MySQL is at `127.0.0.1:3306` with user `root` and no password; adjust `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, and `MYSQL_DATABASE` for your setup.
+5. Run the app and Vite in separate terminals:
 
-For local development, run `npm run server` and `npm run dev` in separate terminals. Open the Vite URL to view the Palawan-inspired resort site. Guests can create an account or book without signing in. The separate admin dashboard is at `/admin`. The Vite development server proxies `/api` requests and uploaded images to the API server at `localhost:3001`. For production, build the site and run `npm start`; configure the same environment variables in the server environment.
+   ```sh
+   npm run server
+   npm run dev
+   ```
 
-## Vercel deployment
+   Open the Vite URL shown in the terminal. The Vite server proxies API and photo requests to Express on port 3001. The admin dashboard is available at `/admin`.
 
-Use Vercel's Vite preset, the repository root, `npm run build`, and `dist` as the output directory. Vercel serves the Vite frontend and routes `/api/*` through `vercel.json` to the shared `api/index.js` Express handler. Initialize a reachable external MySQL database with `database/schema.sql`, then set `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_DATABASE`, `ADMIN_PASSWORD`, and a stable, long random `SESSION_SECRET` in the Vercel project environment. API requests return a JSON 503 response when persistent MySQL or the stable session secret is missing; Vercel's function filesystem is not a persistent data store.
+To try the production build locally, run `npm run build` and then `npm start`; open `http://localhost:3001`. `PORT` can override the default server port.
 
-Villa photo uploads currently require local disk storage and are disabled on Vercel until an external object-storage service is connected. The API also rewrites its complete data snapshot per transaction and is designed for a single server instance; use a persistent single-instance backend or refactor writes for serverless concurrency before relying on high-traffic Vercel functions.
+## Deploy to Hostinger
+
+Use a Hostinger Node.js application service or VPS; a static website deployment does not run the API. In the Hostinger panel, configure the app to use this repository's root, a supported Node version, `npm ci` for dependencies, `npm run build` as the build command, and `npm start` as the startup command. The Node process serves both the built React app and `/api`.
+
+Create a MySQL database and user in Hostinger, import `database/schema.sql` into that database, then set the following application environment variables in the hosting panel. Use the exact database name, user, host, port, and password supplied by Hostinger; leave `PORT` to the hosting platform.
+
+- `NODE_ENV=production`
+- `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_DATABASE`
+- `ADMIN_PASSWORD` (at least 12 characters) and a stable, randomly generated `SESSION_SECRET`
+- `UPLOADS_DIR` and `PAYMENT_PROOF_DIR` set to writable, persistent locations if Hostinger supports them
+
+The schema file creates tables in the currently selected database and does not assume permission to create a database. The application performs its required incremental migrations at startup. Do not commit or upload `.env`; configure secrets in the hosting panel. Ensure uploaded files survive application redeploys and include them in backups: villa and journal photos are stored in `UPLOADS_DIR`, while private payment proofs are stored separately in `PAYMENT_PROOF_DIR`. Their paths and the rest of the booking/site data are stored in MySQL. Keep the session secret unchanged between restarts so existing sessions remain valid.
+
+The app is designed for a single server instance because each write persists a complete snapshot to MySQL. Back up the database and both upload directories regularly. A local XAMPP database is for development; production should use a database reachable from the Hostinger app, not a MySQL service exposed from your personal computer.
+
+## Database contents
+
+`database/schema.sql` defines `customers`, `bookings`, `app_notifications`, `reservations`, `website_updates`, `villa_prices`, `villas`, `payment_methods`, `admin_credentials`, and `app_migrations`. Guest passwords and admin credentials are stored as salted hashes. An existing `data/solara.json` file is imported once when the configured database is empty.
 
 ## Booking and admin
 
-- Guests can create an account to save contact details and view their requests, or book as a guest with no login. Check-in is fixed at 1:00 PM and check-out by 11:00 AM; guests select dates only. A booking occupies the nights from check-in through the night before check-out, so another check-in can start on the checkout date from 1:00 PM when no other stay blocks it. Signed-in guest names appear in the navbar with their role, and guests can update their name, email, and phone number from their account. Either way, booking requests stay pending until an admin approves or declines them.
-- Guest and admin sign in through the same role-selecting screen in the guest account dialog or at `/admin`. A verified admin sign-in opens the dashboard directly; the dashboard link for an already signed-in admin opens in a new tab. Their credentials, server endpoints, and sessions remain separate, and signing out of the admin dashboard returns to the resort home page.
-- Admin access uses one shared password-only account, displayed as “Resort Admin (Admin)”; it does not have individual profile details.
-- The resort navbar shows signed-in identities and roles. Admins can review requests (the Pending filter is selected by default), see approved booking estimates and per-villa summaries in a pie chart, and manage availability in one calendar form that switches between blocking dates and creating an approved direct booking. Admins can also change the villa or dates for pending/approved bookings using the selected villa’s availability calendar, or cancel them; cancelled bookings remain in the admin history but release their dates. The booking being edited is excluded from that availability view, since its old dates will be released if the edit is saved. Guests must contact the resort for booking changes. All date changes are checked against other bookings and reservations. Admins can release date blocks, publish/edit/remove journal updates, and add/edit/remove villas. Journal updates support up to 10 uploaded JPG, PNG, or WebP photos (5 MB each), with a selectable card thumbnail and a photo gallery in the update details. Villas support up to 10 JPG, PNG, or WebP photos (5 MB each); admins can select the card thumbnail, and guests can browse the gallery in villa details. Villa name and nightly rate are required; the description and badge are optional.
-- Admins can add, edit, and delete bank/e-wallet payment methods with QR images and account details. Configure at least one method before guest booking can be submitted. Guests transfer the full displayed booking estimate, then submit the transaction reference and a JPG, PNG, or WebP payment-proof screenshot (up to 5 MB). Proof images are kept outside the public uploads folder and are viewable only by admins. The resort verifies the transfer while reviewing the request; this is manual QR payment, not a payment-gateway integration.
-- Select a villa or journal post on the resort site to open its details. Admins can add optional details to each journal update. Missing or unavailable photos use a bundled local fallback image.
-- Guests can save favorite stays on their device and filter the villa collection to saved stays.
-- Calendar colors: blue is available, orange is reserved by the admin, green is booked, and yellow is awaiting approval.
-- Default nightly rates are ₱2,000 for Garden Hideaway, ₱5,000 for Ocean House, and ₱10,000 for The Palm Residence. Admins can update rates in the dashboard; prices, booking estimates, payment methods, and submitted payment references are stored persistently. Totals are displayed in Philippine pesos.
-- With MySQL configured, booking requests, submitted payment references, payment methods, guest accounts, salted customer and admin credential hashes, reservations, website announcements, villa details, nightly prices, booking remarks, and in-app notifications are stored in the `solara_cove` database. Passwords are never stored as plaintext. The old `data/solara.json` store is imported once when the configured database is empty.
-- The Codespace database can be stopped with `docker compose stop mysql` and restarted with `docker compose start mysql`. Do not run `docker compose down -v` unless you intend to delete the database volume.
-- For local MySQL using `caching_sha2_password` without TLS, `MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL=true` is enabled for the loopback connection only. Use TLS for remote MySQL connections instead. When MySQL settings are absent, local development continues to use `data/solara.json`.
-- Back up the MySQL database regularly. The application currently runs as a single server instance.
+- Guests can create an account to save contact details and view their requests, or book as a guest without logging in. Check-in is fixed at 1:00 PM and check-out by 11:00 AM; guests select dates only. Booking requests remain pending until an admin approves or declines them.
+- Admins can review requests, manage availability and reservations, edit villa/date details, manage journal posts and villas, and configure bank/e-wallet payment methods. The shared admin account uses the password set in `ADMIN_PASSWORD`.
+- Villas and journal posts support up to 10 uploaded JPG, PNG, or WebP photos (5 MB each), with selectable thumbnails and guest-facing galleries. Payment proof images are private and viewable only by admins. Payments are verified manually; there is no payment-gateway integration.
+- Guests can save favorite stays on their device. Calendar colors indicate available, admin-reserved, booked, and pending dates. Prices and totals are displayed in Philippine pesos.
+- Configure at least one payment method before guests submit bookings. Admins must include a reason when declining/cancelling or changing a booking; signed-in guests can see admin feedback in their booking history and in-app notifications.
 
 ## Guest notifications
 
-Notifications are sent when an admin approves or declines a booking. Configure either or both delivery channels:
+The in-app inbox stores admin alerts for new booking requests and guest alerts for resort posts, new villas, and booking decisions/changes. Signed-in guests receive inbox notifications; guests without accounts do not. The notification bell refreshes while the page is open. Admin/customer sessions use HTTP-only cookies and expire after 12 hours.
 
-- Email: set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, optional `SMTP_USER`/`SMTP_PASSWORD`, `NOTIFICATION_EMAIL`, and optionally `NOTIFICATION_FROM`.
-- SMS: set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_PHONE_NUMBER`. Guests should enter an internationally formatted phone number that Twilio can reach.
+Optional delivery channels for booking approvals/declines:
 
-The admin dashboard shows which notification channels are configured and reports whether each notification was sent. Configure `ADMIN_PASSWORD` and a long random `SESSION_SECRET` before deployment; admin sessions are stored in an HTTP-only cookie and expire after 12 hours.
-
-The web app also has a persistent notification inbox, separate from email/SMS delivery. Admins receive in-app alerts for guest booking requests. Signed-in guests receive alerts for new resort posts, new villas, and booking approvals, declines, cancellations, and villa/date changes; guests without accounts do not have an in-app inbox. Admins must add a reason when declining or cancelling a booking or changing its villa/dates. That note appears in the account guest’s notification and booking history. The notification bell refreshes automatically while the page is open.
+- **Email:** configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, optional `SMTP_USER`/`SMTP_PASSWORD`, `NOTIFICATION_EMAIL`, and optionally `NOTIFICATION_FROM`.
+- **SMS:** configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_PHONE_NUMBER`. Guest phone numbers must be internationally formatted and reachable by Twilio.

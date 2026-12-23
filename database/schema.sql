@@ -1,9 +1,3 @@
-CREATE DATABASE IF NOT EXISTS solara_cove
-  CHARACTER SET utf8mb4
-  COLLATE utf8mb4_unicode_ci;
-
-USE solara_cove;
-
 CREATE TABLE IF NOT EXISTS customers (
   id VARCHAR(24) PRIMARY KEY,
   name VARCHAR(100) NOT NULL,
